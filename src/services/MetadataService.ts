@@ -134,9 +134,9 @@ export class MetadataService {
 
         try {
             await stmt.bind(data.videoId, data.song, artists, data.album, data.duration, now, found).run();
-            observe({ youtubeCacheSave: { success: true, data } });
+            observe({ youtubeCacheSave: { success: true } });
         } catch (error) {
-            observe({ youtubeCacheSave: { success: false, data, error } });
+            observe({ youtubeCacheSave: { success: false, error: String(error) } });
         }
     }
 

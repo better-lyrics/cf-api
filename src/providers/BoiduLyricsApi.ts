@@ -90,7 +90,7 @@ export class BoiduLyricsApi {
             observe({
                 [`${this.sourceName}ApiError`]: {
                     'invalidStatusCode': response.status,
-                    body: await response.text(),
+                    body: (await response.text()).slice(0, 200),
                 }
             });
             if (response.status === 404 && !cachedData) {

@@ -13,6 +13,10 @@ enabled = true
 
 [observability.logs]
 enabled = true
+# Keep 1 in 10 requests so logging stays well inside the included observability
+# allowance. Logs are billed per GB ingested, and the per-request
+# invocation logs are most of the volume at this request rate.
+head_sampling_rate = 0.1
 
 
 
