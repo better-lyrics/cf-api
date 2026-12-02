@@ -31,6 +31,10 @@ export interface RankingEntry {
   voteScore: number;
   effectiveScore: number;
   voteCount: number;
+  /** The effective number of votes behind effectiveScore, (Σw)² / Σw²; the vote term's n. */
+  effectiveVotes?: number;
+  upvotes?: number;
+  downvotes?: number;
   confidence: RankingConfidence;
   proven: boolean;
   hidden: boolean;
@@ -46,6 +50,9 @@ export interface RankingUnison {
   voteScore: number;
   effectiveScore: number;
   voteCount: number;
+  effectiveVotes?: number;
+  upvotes?: number;
+  downvotes?: number;
   confidence: RankingConfidence;
   proven: boolean;
   sealed: boolean;
