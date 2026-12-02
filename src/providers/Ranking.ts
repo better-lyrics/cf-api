@@ -35,15 +35,31 @@ export function isRankingPayload(value: unknown, videoId: string): value is Rank
         && (value.unison === null || isPlainObject(value.unison));
 }
 
-/** The shared copy of a ranking: the same payload with every entry's `userVote` removed. */
+/** Unison's `providerRanking.maxEntries` default: the most entries a shared ranking lists. */
+export const SHARED_RANKING_MAX_ENTRIES = 50;
+
+/**
+ * The shared copy of a ranking, as Unison's `buildSharedRanking` would cache it in `r:<videoId>`. A personal
+ * payload appends entries only the caller has voted on (held votes with no counted votes, or entries past
+ * the cap), so they are filtered out with the same rules: with voting on, only entries a vote counts on or
+ * that are hidden, hidden first, then by vote count, capped. `userVote` is removed from every entry.
+ * The sort is stable, so Unison's own order (its last tiebreak is the entry id) is kept among equals.
+ */
 export function sharedRanking(ranking: RankingPayload): RankingPayload {
-    return {
-        ...ranking,
-        entries: ranking.entries.map(entry => {
-            const { userVote: _userVote, ...rest } = entry;
-            return rest;
-        }),
-    };
+    const entries = ranking.voting
+        ? ranking.entries
+            .filter(entry => entry.voteCount > 0 || entry.hidden === true)
+            .map((entry, index) => ({ entry, index }))
+            .sort((a, b) => Number(b.entry.hidden === true) - Number(a.entry.hidden === true)
+                || b.entry.voteCount - a.entry.voteCount
+                || a.index - b.index)
+            .slice(0, SHARED_RANKING_MAX_ENTRIES)
+            .map(({ entry }) => {
+                const { userVote: _userVote, ...rest } = entry;
+                return rest;
+            })
+        : [];
+    return { ...ranking, entries };
 }
 
 export class Ranking {
@@ -92,7 +108,12 @@ export class Ranking {
         ).run();
     }
 
-    /** A refresh push from Unison: written only when `version` is newer than the stored one. */
+    /**
+     * A refresh push from Unison: written when `version` is newer than the stored one, or equal to it while
+     * the row holds a payload. Unison caches a version before pushing it, so a live write-back can store
+     * that same version first; the push is the authoritative copy and must still land. Equal versions never
+     * replace a tombstone.
+     */
     refreshStatement(videoId: string, version: number, ranking: RankingPayload, now: number): D1PreparedStatement {
         return this.env.DB.prepare(`
             INSERT INTO ranking_cache (video_id, version, payload, fetched_at, invalidated_at)
@@ -102,6 +123,7 @@ export class Ranking {
                 payload = excluded.payload,
                 fetched_at = excluded.fetched_at
             WHERE excluded.version > ranking_cache.version
+               OR (excluded.version = ranking_cache.version AND ranking_cache.payload IS NOT NULL)
         `).bind(videoId, version, JSON.stringify(sharedRanking(ranking)), now);
     }
 

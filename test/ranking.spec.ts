@@ -1,8 +1,8 @@
 import { env, fetchMock } from 'cloudflare:test';
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
-import { Ranking } from '../src/providers/Ranking';
+import { Ranking, SHARED_RANKING_MAX_ENTRIES, sharedRanking } from '../src/providers/Ranking';
 import { Unison } from '../src/providers/Unison';
-import { RankingPayload } from '../src/types';
+import { RankingEntry, RankingPayload } from '../src/types';
 import { clearCacheTables, createCacheTables, postJson, postLyrics, SseEvent, testEnv, UNISON_ORIGIN } from './helpers';
 
 const primary = { id: 7, videoId: 'vid', lyrics: '[00:01.00] hello', format: 'lrc', voteCount: 3, userVote: 1, variant: 'primary' };
@@ -257,15 +257,11 @@ describe('POST /unison/refresh', () => {
         }
     });
 
-    it('writes both caches without personal fields, and skips invalid items', async () => {
+    it('writes both caches without personal fields', async () => {
         const response = await postJson('/unison/refresh', 'Bearer test-secret', {
             items: [
                 item('p1', 3),
                 { videoId: 'p2', version: 1, unison: { found: false }, ranking: makeRanking('p2', 1) },
-                item('not valid!', 1),
-                item('p3', -1),
-                item('p4', 1, { unison: { found: true } }),
-                item('p5', 1, { ranking: makeRanking('other', 1) }),
             ],
         });
         expect(response.status).toBe(200);
@@ -278,21 +274,69 @@ describe('POST /unison/refresh', () => {
 
         expect(await new Unison(testEnv).getShared('p2')).toEqual({ found: false });
         expect((await storedRanking('p2'))?.version).toBe(1);
-        for (const videoId of ['p3', 'p4', 'p5']) expect(await storedRanking(videoId)).toBeNull();
     });
 
-    it('writes only versions newer than the stored one', async () => {
+    it('tombstones the videos of invalid items in the same batch, and does not count them', async () => {
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
+        const ids = ['bad1', 'bad2', 'bad3', 'bad4'];
+        expect(await refresh({ items: ids.map(id => item(id, 1)) })).toEqual({ ok: true, written: 4 });
+
+        expect(await refresh({
+            items: [
+                item('bad1', 2, { version: -1 }),
+                item('bad2', 2, { unison: { found: true } }),
+                item('bad3', 2, { ranking: makeRanking('other', 2) }),
+                item('bad4', 2, { ranking: makeRanking('bad4', 3) }), // ranking.version must equal version
+                item('not valid!', 2),
+                'not an item',
+                item('ok1', 2),
+            ],
+        })).toEqual({ ok: true, written: 1 });
+
+        for (const videoId of ids) {
+            expect(await new Unison(testEnv).getShared(videoId)).toBeNull();
+            expect(await new Ranking(testEnv).getShared(videoId)).toBeNull();
+            // The tombstone keeps the version, so a stale push still can't land, but a newer one can.
+            expect(await storedRanking(videoId)).toEqual({ version: 1, payload: null });
+        }
+        expect((await new Ranking(testEnv).getShared('ok1'))?.version).toBe(2);
+        expect(await refresh({ items: [item('bad1', 2)] })).toEqual({ ok: true, written: 1 });
+    });
+
+    it('writes only versions newer than the stored one, or equal over a live copy', async () => {
         const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
 
         expect(await refresh({ items: [item('g1', 5)] })).toEqual({ ok: true, written: 1 });
         expect(await refresh({ items: [item('g1', 4, { unison: { found: false } })] })).toEqual({ ok: true, written: 0 });
-        expect(await refresh({ items: [item('g1', 5, { unison: { found: false } })] })).toEqual({ ok: true, written: 0 });
         expect((await new Unison(testEnv).getShared('g1'))?.found).toBe(true);
         expect((await storedRanking('g1'))?.version).toBe(5);
 
         expect(await refresh({ items: [item('g1', 6, { unison: { found: false } }), item('g1', 2)] })).toEqual({ ok: true, written: 1 });
         expect(await new Unison(testEnv).getShared('g1')).toEqual({ found: false });
         expect((await storedRanking('g1'))?.version).toBe(6);
+    });
+
+    it('wins over a live write-back that stored the same version first', async () => {
+        // Unison caches version 4 before pushing it; a live request in between writes its view of version 4.
+        const stale = { ...makeRanking('eq1', 4), entries: [] };
+        await new Ranking(testEnv).saveShared('eq1', stale, Date.now() - 10);
+        await new Unison(testEnv).saveShared('eq1', { found: false }, Date.now() - 10, 4);
+        expect((await storedRanking('eq1'))?.version).toBe(4);
+
+        const response = await postJson('/unison/refresh', 'Bearer test-secret', { items: [item('eq1', 4)] });
+        expect(await response.json()).toEqual({ ok: true, written: 1 });
+        expect(await new Ranking(testEnv).getShared('eq1')).toEqual({ version: 4, ranking: withoutUserVotes(makeRanking('eq1', 4, 1)) });
+        expect((await new Unison(testEnv).getShared('eq1'))?.found).toBe(true);
+    });
+
+    it('does not replace a tombstone at the same version', async () => {
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
+        await refresh({ items: [item('eq2', 3)] });
+        await postJson('/unison/invalidate', 'Bearer test-secret', { videoIds: ['eq2'] });
+
+        expect(await refresh({ items: [item('eq2', 3)] })).toEqual({ ok: true, written: 0 });
+        expect(await new Ranking(testEnv).getShared('eq2')).toBeNull();
+        expect(await new Unison(testEnv).getShared('eq2')).toBeNull();
     });
 
     it('replaces an invalidation tombstone with a newer push', async () => {
@@ -310,6 +354,48 @@ describe('POST /unison/refresh', () => {
 });
 
 describe('Ranking shared cache', () => {
+    const entry = (n: number, voteCount: number, extra: Partial<RankingEntry> = {}): RankingEntry => ({
+        ...makeRanking('x', 0).entries[0],
+        fingerprint: `blf1:${n.toString(16).padStart(64, '0')}`,
+        voteCount,
+        ...extra,
+    });
+
+    it('keeps personal-only entries out of the shared copy, as Unison builds r:', async () => {
+        // Unison's personal payload: the shared entries in order, then entries only this caller voted on.
+        const personal: RankingPayload = {
+            ...makeRanking('f1', 2),
+            entries: [
+                entry(1, 0, { hidden: true, userVote: null }),
+                entry(2, 5, { userVote: 1 }),
+                entry(3, 2, { userVote: null }),
+                entry(4, 0, { userVote: -1 }), // a held vote: no counted votes yet
+                entry(5, 0, { userVote: 1 }),
+            ],
+        };
+        mockLyrics('/rankings?v=f1', 200, personal);
+
+        const events = await postLyrics({ videoId: 'f1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking: personal }]);
+        const stored = JSON.parse((await storedRanking('f1'))!.payload!) as RankingPayload;
+        expect(stored.entries).toEqual([entry(1, 0, { hidden: true }), entry(2, 5), entry(3, 2)]);
+    });
+
+    it('orders hidden entries first, then by vote count, and caps at Unison\'s maxEntries', () => {
+        const entries = [
+            ...Array.from({ length: SHARED_RANKING_MAX_ENTRIES }, (_, i) => entry(100 + i, 1, { userVote: null })),
+            entry(1, 9, { userVote: 1 }), // past the shared cap in the personal payload, but listed by vote count
+            entry(2, 1, { hidden: true, userVote: null }),
+        ];
+        const shared = sharedRanking({ ...makeRanking('cap', 1), entries });
+
+        expect(shared.entries).toHaveLength(SHARED_RANKING_MAX_ENTRIES);
+        expect(shared.entries.slice(0, 3).map(e => e.fingerprint)).toEqual([entry(2, 1).fingerprint, entry(1, 9).fingerprint, entry(100, 1).fingerprint]);
+        expect(shared.entries.every(e => !('userVote' in e))).toBe(true);
+        expect(sharedRanking({ ...makeRanking('off', 1), voting: false }).entries).toEqual([]);
+    });
+
     it('ignores a live write-back that started before an invalidation', async () => {
         const ranking = new Ranking(testEnv);
         const startedAt = Date.now() - 1000;
