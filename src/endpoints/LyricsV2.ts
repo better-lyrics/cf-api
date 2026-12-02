@@ -126,15 +126,6 @@ export class LyricsV2 extends OpenAPIRoute {
                         duration: result.duration,
                         videoId: result.videoId
                     }});
-                    observe({ cachedSentMeta:  {
-                            song: result.song,
-                            artist: result.artist,
-                            album: result.album,
-                            duration: result.duration,
-                            videoId: result.videoId
-                        }
-                    });
-
 
                     if (result.lrclibSyncedLyrics || result.lrclibPlainLyrics) {
                         await sendEvent({ type: 'provider', data: {

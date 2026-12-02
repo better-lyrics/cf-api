@@ -172,12 +172,11 @@ export class LyricsService {
                              isTruthy(response.binimumTtml);
 
         observe({
-            combos: artistAlbumSongCombos,
+            comboCount: artistAlbumSongCombos.length,
             foundStats: foundStats,
             foundSyncedLyrics: hasAnySynced,
             foundPlainLyrics: isTruthy(response.lrclibPlainLyrics),
             foundLyrics: hasAnySynced || isTruthy(response.lrclibPlainLyrics),
-            response: response
         });
 
         return response;
