@@ -1,0 +1,332 @@
+import { env, fetchMock } from 'cloudflare:test';
+import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { Ranking } from '../src/providers/Ranking';
+import { Unison } from '../src/providers/Unison';
+import { RankingPayload } from '../src/types';
+import { clearCacheTables, createCacheTables, postJson, postLyrics, SseEvent, testEnv, UNISON_ORIGIN } from './helpers';
+
+const primary = { id: 7, videoId: 'vid', lyrics: '[00:01.00] hello', format: 'lrc', voteCount: 3, userVote: 1, variant: 'primary' };
+const challenger = { id: 9, videoId: 'vid', lyrics: '[00:01.00] hi', format: 'lrc', voteCount: 0, variant: 'explore' };
+
+function makeRanking(videoId: string, version: number, userVote?: 1 | -1 | null): RankingPayload {
+    return {
+        schema: 1,
+        videoId,
+        version,
+        priorsVersion: 1,
+        priors: { 'bLyrics-richsynced': 1, 'lrclib-plain': 0 },
+        w: 1,
+        voting: true,
+        entries: [{
+            fingerprint: `blf1:${'a'.repeat(64)}`,
+            providers: ['bLyrics-richsynced'],
+            syncType: 'syllable',
+            lineCount: 40,
+            rank: 1.2,
+            voteScore: 0.2,
+            effectiveScore: 0.5,
+            voteCount: 3,
+            confidence: 'low',
+            proven: false,
+            hidden: false,
+            ...(userVote !== undefined ? { userVote } : {}),
+        }],
+        unison: null,
+    };
+}
+
+function withoutUserVotes(ranking: RankingPayload): RankingPayload {
+    return { ...ranking, entries: ranking.entries.map(({ userVote: _u, ...rest }) => rest) };
+}
+
+const headers = { 'x-blyrics-api-key': 'api-key', 'x-key-id': 'key' };
+
+function mockLyrics(path: string, status: number, body?: unknown, delayMs = 0) {
+    const scope = fetchMock.get(UNISON_ORIGIN)
+        .intercept({ path, headers })
+        .reply(status, body === undefined ? '' : JSON.stringify(body));
+    if (delayMs) scope.delay(delayMs);
+}
+
+async function storedRanking(videoId: string) {
+    return env.DB.prepare('SELECT version, payload FROM ranking_cache WHERE video_id = ?1')
+        .bind(videoId).first<{ version: number; payload: string | null }>();
+}
+
+async function storedUnison(videoId: string) {
+    return env.DB.prepare('SELECT found, payload, version FROM unison_cache WHERE video_id = ?1')
+        .bind(videoId).first<{ found: number | null; payload: string | null; version: number }>();
+}
+
+async function seedRanking(videoId: string, version: number) {
+    await new Ranking(testEnv).refreshStatement(videoId, version, makeRanking(videoId, version), Date.now() - 10).run();
+}
+
+const rankingEvents = (events: SseEvent[]) => events.filter(e => e.type === 'ranking').map(e => e.data);
+const unisonEvents = (events: SseEvent[]) => events.filter(e => e.type === 'provider' && e.data.provider === 'unison').map(e => e.data.results);
+
+beforeAll(createCacheTables);
+
+beforeEach(async () => {
+    await clearCacheTables();
+    fetchMock.activate();
+    fetchMock.disableNetConnect();
+});
+
+afterEach(() => {
+    fetchMock.assertNoPendingInterceptors();
+    fetchMock.deactivate();
+});
+
+// The test DB has no provider tables, so the provider pipeline takes its error path in every request below.
+describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
+    it('sends the shared ranking from D1, then the personal one from the single Unison call', async () => {
+        await seedRanking('rv1', 1);
+        const personal = makeRanking('rv1', 2, 1);
+        mockLyrics('/lyrics?v=rv1&ranking=1&explore=client', 200, {
+            data: { ...primary, videoId: 'rv1' },
+            ranking: personal,
+            challenger: { ...challenger, videoId: 'rv1' },
+        });
+
+        const events = await postLyrics({ videoId: 'rv1', unison: '1', unisonKeyId: 'key', ranking: '1', explore: 'client' });
+
+        expect(rankingEvents(events)).toEqual([
+            { stage: 'shared', ranking: makeRanking('rv1', 1) },
+            { stage: 'personal', ranking: personal },
+        ]);
+        expect(unisonEvents(events)).toEqual([
+            { stage: 'personal', found: true, data: { ...primary, videoId: 'rv1' }, challenger: { ...challenger, videoId: 'rv1' } },
+        ]);
+
+        // The newer ranking is written back without userVote, and the shared lyric takes its version.
+        const ranking = await storedRanking('rv1');
+        expect(ranking?.version).toBe(2);
+        expect(JSON.parse(ranking!.payload!)).toEqual(withoutUserVotes(personal));
+        const unison = await storedUnison('rv1');
+        expect(unison?.version).toBe(2);
+        expect(JSON.parse(unison!.payload!)).not.toHaveProperty('userVote');
+    });
+
+    it('keeps ranking and challenger out of the lyric data it sends and caches', async () => {
+        mockLyrics('/lyrics?v=rv2&ranking=1', 200, {
+            data: { ...primary, videoId: 'rv2', ranking: { nested: true }, challenger: { nested: true } },
+            ranking: makeRanking('rv2', 1),
+        });
+
+        const events = await postLyrics({ videoId: 'rv2', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(unisonEvents(events)).toEqual([{ stage: 'personal', found: true, data: { ...primary, videoId: 'rv2' } }]);
+        const { userVote: _u, variant: _v, ...shared } = { ...primary, videoId: 'rv2' };
+        expect(JSON.parse((await storedUnison('rv2'))!.payload!)).toEqual(shared);
+    });
+
+    it('maps data: null to a not-found personal event and still sends the ranking', async () => {
+        const ranking = makeRanking('rv3', 0);
+        mockLyrics('/lyrics?v=rv3&ranking=1', 200, { data: null, ranking });
+
+        const events = await postLyrics({ videoId: 'rv3', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(unisonEvents(events)).toEqual([{ stage: 'personal', found: false }]);
+        expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking }]);
+        expect((await storedRanking('rv3'))?.version).toBe(0);
+    });
+
+    it('sends a personal ranking error when Unison fails, after the shared copy', async () => {
+        await seedRanking('rv4', 3);
+        mockLyrics('/lyrics?v=rv4&ranking=1', 500, { success: false });
+
+        const events = await postLyrics({ videoId: 'rv4', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(rankingEvents(events)).toEqual([
+            { stage: 'shared', ranking: makeRanking('rv4', 3) },
+            { stage: 'personal', error: true },
+        ]);
+        expect(unisonEvents(events)).toEqual([{ stage: 'personal', error: true }]);
+    });
+
+    it('sends a personal ranking error when Unison answers without a ranking', async () => {
+        mockLyrics('/lyrics?v=rv5&ranking=1', 404);
+
+        const events = await postLyrics({ videoId: 'rv5', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(unisonEvents(events)).toEqual([{ stage: 'personal', found: false }]);
+        expect(rankingEvents(events)).toEqual([{ stage: 'personal', error: true }]);
+    });
+
+    it('does not roll the shared ranking back to an older live version', async () => {
+        await seedRanking('rv6', 5);
+        const older = makeRanking('rv6', 4);
+        mockLyrics('/lyrics?v=rv6&ranking=1', 200, { data: { ...primary, videoId: 'rv6' }, ranking: older });
+
+        const events = await postLyrics({ videoId: 'rv6', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(rankingEvents(events)[1]).toEqual({ stage: 'personal', ranking: older });
+        expect((await storedRanking('rv6'))?.version).toBe(5);
+    });
+
+    it('never holds back the provider events, and closes the stream once the ranking is sent', async () => {
+        mockLyrics('/lyrics?v=rv7&ranking=1', 200, { data: null, ranking: makeRanking('rv7', 1) }, 300);
+
+        const events = await postLyrics({ videoId: 'rv7', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        const types = events.map(e => e.type);
+        const pipelineEnd = types.findIndex(t => t === 'done' || t === 'error');
+        const personalRanking = events.findIndex(e => e.type === 'ranking' && e.data.stage === 'personal');
+        expect(pipelineEnd).toBeGreaterThanOrEqual(0);
+        expect(personalRanking).toBeGreaterThan(pipelineEnd);
+    });
+});
+
+describe('POST /v2/lyrics with ranking=1 and no unison', () => {
+    it('gets the personal ranking from /rankings with the caller key', async () => {
+        await seedRanking('rr1', 1);
+        const personal = makeRanking('rr1', 2, -1);
+        mockLyrics('/rankings?v=rr1', 200, personal);
+
+        const events = await postLyrics({ videoId: 'rr1', unisonKeyId: 'key', ranking: '1', explore: 'client' });
+
+        expect(rankingEvents(events)).toEqual([
+            { stage: 'shared', ranking: makeRanking('rr1', 1) },
+            { stage: 'personal', ranking: personal },
+        ]);
+        expect(unisonEvents(events)).toEqual([]);
+        expect(JSON.parse((await storedRanking('rr1'))!.payload!)).toEqual(withoutUserVotes(personal));
+    });
+
+    it('sends a personal error when /rankings fails or returns another video', async () => {
+        mockLyrics('/rankings?v=rr2', 503);
+        expect(rankingEvents(await postLyrics({ videoId: 'rr2', unisonKeyId: 'key', ranking: '1' })))
+            .toEqual([{ stage: 'personal', error: true }]);
+
+        mockLyrics('/rankings?v=rr3', 200, makeRanking('someone-else', 1));
+        expect(rankingEvents(await postLyrics({ videoId: 'rr3', unisonKeyId: 'key', ranking: '1' })))
+            .toEqual([{ stage: 'personal', error: true }]);
+    });
+
+    it('skips the ranking for an invalid video id', async () => {
+        expect(rankingEvents(await postLyrics({ videoId: 'not valid!', ranking: '1' }))).toEqual([]);
+    });
+});
+
+describe('POST /v2/lyrics without ranking=1', () => {
+    it('makes the same Unison request and sends the same events as before', async () => {
+        await seedRanking('legacy1', 1);
+        // A Unison that ignored the flag would still answer with the legacy shape.
+        mockLyrics('/lyrics?v=legacy1', 200, { success: true, data: { ...primary, videoId: 'legacy1' } });
+
+        const events = await postLyrics({ videoId: 'legacy1', unison: '1', unisonKeyId: 'key', explore: 'client' });
+
+        expect(rankingEvents(events)).toEqual([]);
+        expect(events.filter(e => e.type === 'provider')).toEqual([
+            { type: 'provider', data: { provider: 'unison', results: { stage: 'personal', found: true, data: { ...primary, videoId: 'legacy1' } } } },
+        ]);
+        expect(events.map(e => e.type).filter(t => t !== 'provider')).toEqual(['error']);
+
+        // The legacy write-back keeps the stored version untouched.
+        expect((await storedUnison('legacy1'))?.version).toBe(0);
+    });
+
+    it('makes no Unison call at all without unison=1', async () => {
+        const events = await postLyrics({ videoId: 'legacy2', unisonKeyId: 'key' });
+        expect(events.map(e => e.type)).toEqual(['error']);
+    });
+});
+
+describe('POST /unison/refresh', () => {
+    const item = (videoId: string, version: number, extra: Record<string, unknown> = {}) => ({
+        videoId,
+        version,
+        unison: { found: true, data: { ...primary, videoId } },
+        ranking: makeRanking(videoId, version, 1),
+        ...extra,
+    });
+
+    it('rejects a missing or wrong secret', async () => {
+        expect((await postJson('/unison/refresh', null, { items: [item('a', 1)] })).status).toBe(403);
+        expect((await postJson('/unison/refresh', 'Bearer nope', { items: [item('a', 1)] })).status).toBe(403);
+        expect((await postJson('/unison/refresh', 'test-secret', { items: [item('a', 1)] })).status).toBe(403);
+        expect(await storedRanking('a')).toBeNull();
+    });
+
+    it('rejects a body without 1 to 100 items', async () => {
+        for (const body of [null, {}, { items: 'x' }, { items: [] }, { items: Array.from({ length: 101 }, (_, i) => item(`v${i}`, 1)) }]) {
+            const response = await postJson('/unison/refresh', 'Bearer test-secret', body);
+            expect(response.status).toBe(400);
+            expect(await response.json()).toMatchObject({ ok: false });
+        }
+    });
+
+    it('writes both caches without personal fields, and skips invalid items', async () => {
+        const response = await postJson('/unison/refresh', 'Bearer test-secret', {
+            items: [
+                item('p1', 3),
+                { videoId: 'p2', version: 1, unison: { found: false }, ranking: makeRanking('p2', 1) },
+                item('not valid!', 1),
+                item('p3', -1),
+                item('p4', 1, { unison: { found: true } }),
+                item('p5', 1, { ranking: makeRanking('other', 1) }),
+            ],
+        });
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({ ok: true, written: 2 });
+
+        const { userVote: _u, variant: _v, ...sharedLyric } = { ...primary, videoId: 'p1' };
+        expect(await new Unison(testEnv).getShared('p1')).toEqual({ found: true, data: sharedLyric });
+        expect((await storedUnison('p1'))?.version).toBe(3);
+        expect(await new Ranking(testEnv).getShared('p1')).toEqual({ version: 3, ranking: withoutUserVotes(makeRanking('p1', 3, 1)) });
+
+        expect(await new Unison(testEnv).getShared('p2')).toEqual({ found: false });
+        expect((await storedRanking('p2'))?.version).toBe(1);
+        for (const videoId of ['p3', 'p4', 'p5']) expect(await storedRanking(videoId)).toBeNull();
+    });
+
+    it('writes only versions newer than the stored one', async () => {
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
+
+        expect(await refresh({ items: [item('g1', 5)] })).toEqual({ ok: true, written: 1 });
+        expect(await refresh({ items: [item('g1', 4, { unison: { found: false } })] })).toEqual({ ok: true, written: 0 });
+        expect(await refresh({ items: [item('g1', 5, { unison: { found: false } })] })).toEqual({ ok: true, written: 0 });
+        expect((await new Unison(testEnv).getShared('g1'))?.found).toBe(true);
+        expect((await storedRanking('g1'))?.version).toBe(5);
+
+        expect(await refresh({ items: [item('g1', 6, { unison: { found: false } }), item('g1', 2)] })).toEqual({ ok: true, written: 1 });
+        expect(await new Unison(testEnv).getShared('g1')).toEqual({ found: false });
+        expect((await storedRanking('g1'))?.version).toBe(6);
+    });
+
+    it('replaces an invalidation tombstone with a newer push', async () => {
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body);
+        await refresh({ items: [item('t1', 1)] });
+
+        expect((await postJson('/unison/invalidate', 'Bearer test-secret', { videoIds: ['t1'] })).status).toBe(200);
+        expect(await new Unison(testEnv).getShared('t1')).toBeNull();
+        expect(await new Ranking(testEnv).getShared('t1')).toBeNull();
+
+        await refresh({ items: [item('t1', 2)] });
+        expect((await new Ranking(testEnv).getShared('t1'))?.version).toBe(2);
+        expect((await new Unison(testEnv).getShared('t1'))?.found).toBe(true);
+    });
+});
+
+describe('Ranking shared cache', () => {
+    it('ignores a live write-back that started before an invalidation', async () => {
+        const ranking = new Ranking(testEnv);
+        const startedAt = Date.now() - 1000;
+        await ranking.invalidateStatement(['w1'], Date.now()).run();
+        await ranking.saveShared('w1', makeRanking('w1', 1), startedAt);
+        expect(await ranking.getShared('w1')).toBeNull();
+
+        await ranking.saveShared('w1', makeRanking('w1', 1), Date.now() + 1);
+        expect((await ranking.getShared('w1'))?.version).toBe(1);
+    });
+
+    it('purges expired rows', async () => {
+        const ranking = new Ranking(testEnv);
+        await ranking.refreshStatement('old', 1, makeRanking('old', 1), Date.now() - 25 * 60 * 60 * 1000).run();
+        await ranking.refreshStatement('new', 1, makeRanking('new', 1), Date.now()).run();
+        expect(await ranking.purgeExpired()).toBe(1);
+        expect(await storedRanking('old')).toBeNull();
+        expect(await storedRanking('new')).not.toBeNull();
+    });
+});

@@ -18,9 +18,63 @@ export const LyricsResponseSchema = z.object({
 
 export type LyricsResponse = z.infer<typeof LyricsResponseSchema>;
 
+export type RankingSyncType = "syllable" | "word" | "line" | "unsynced";
+export type RankingConfidence = "low" | "medium" | "high";
+
+/** One provider entry (a lyric fingerprint) in a Unison ranking. */
+export interface RankingEntry {
+  fingerprint: string;
+  providers: string[];
+  syncType: RankingSyncType;
+  lineCount: number;
+  rank: number;
+  voteScore: number;
+  effectiveScore: number;
+  voteCount: number;
+  confidence: RankingConfidence;
+  proven: boolean;
+  hidden: boolean;
+  /** Personal payloads only. Shared copies never carry it. */
+  userVote?: 1 | -1 | null;
+}
+
+/** The Unison primary lyric's place in a ranking. */
+export interface RankingUnison {
+  id: number;
+  syncType: RankingSyncType;
+  rank: number;
+  voteScore: number;
+  effectiveScore: number;
+  voteCount: number;
+  confidence: RankingConfidence;
+  proven: boolean;
+  sealed: boolean;
+}
+
+/** The crowd ranking for one video, as Unison serves it from `/rankings` and `/lyrics?ranking=1`. */
+export interface RankingPayload {
+  schema: 1;
+  videoId: string;
+  /** Per-video counter that only goes up; 0 if never bumped. */
+  version: number;
+  priorsVersion: number;
+  priors: Record<string, number>;
+  w: number;
+  voting: boolean;
+  entries: RankingEntry[];
+  unison: RankingUnison | null;
+}
+
+/** Data of the `ranking` SSE event, sent only when the request has `ranking=1`. */
+export type RankingEventData =
+  | { stage: 'shared', ranking: RankingPayload }
+  | { stage: 'personal', ranking: RankingPayload }
+  | { stage: 'personal', error: true };
+
 export type StreamingEvent =
   | { type: 'metadata', data: Partial<LyricsResponse> }
   | { type: 'provider', data: { provider: string, results: any } }
+  | { type: 'ranking', data: RankingEventData }
   | { type: 'error', data: { message: string } }
   | { type: 'done', data: Record<string, never> };
 

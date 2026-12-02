@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppContext } from "../types";
 import { isValidVideoId, Unison } from "../providers/Unison";
 import { matchesAnySecret } from "../auth";
+import { Ranking } from "../providers/Ranking";
 
 const MAX_VIDEO_IDS = 500;
 
@@ -54,7 +55,14 @@ export class UnisonInvalidate extends OpenAPIRoute {
         }
 
         const videoIds = [...new Set(body.videoIds.filter(isValidVideoId))];
-        await new Unison(c.env).invalidate(videoIds);
+        if (videoIds.length > 0) {
+            // The ranking names the Unison primary and hidden entries, so a removal drops both shared copies.
+            const now = Date.now();
+            await c.env.DB.batch([
+                ...new Unison(c.env).invalidateStatements(videoIds, now),
+                new Ranking(c.env).invalidateStatement(videoIds, now),
+            ]);
+        }
 
         return c.json({ success: true, invalidated: videoIds.length });
     }
