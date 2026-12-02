@@ -1,10 +1,8 @@
-import { env, createExecutionContext, waitOnExecutionContext, fetchMock } from 'cloudflare:test';
+import { createExecutionContext, waitOnExecutionContext, fetchMock } from 'cloudflare:test';
 import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
 import worker from '../src/index';
 import { Unison, UnisonEventResults } from '../src/providers/Unison';
-
-const UNISON_ORIGIN = 'https://unison.test';
-const testEnv = { ...env, UNISON_API_URL: UNISON_ORIGIN, UNISON_INVALIDATE_SECRET: 'test-secret', UNISON_API_KEY: 'api-key' } as any;
+import { clearCacheTables, createCacheTables, testEnv, UNISON_ORIGIN } from './helpers';
 
 const primary = { id: 7, videoId: 'vid', lyrics: '[00:01.00] hello', format: 'lrc', voteCount: 3, userVote: 1, variant: 'primary' };
 
@@ -22,15 +20,10 @@ async function runStream(videoId: string, keyId: string | null = 'key') {
     return events;
 }
 
-beforeAll(async () => {
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS unison_cache (
-        video_id TEXT PRIMARY KEY, found INTEGER, payload TEXT,
-        fetched_at INTEGER NOT NULL DEFAULT 0, invalidated_at INTEGER NOT NULL DEFAULT 0
-    )`).run();
-});
+beforeAll(createCacheTables);
 
 beforeEach(async () => {
-    await env.DB.prepare('DELETE FROM unison_cache').run();
+    await clearCacheTables();
     fetchMock.activate();
     fetchMock.disableNetConnect();
 });
