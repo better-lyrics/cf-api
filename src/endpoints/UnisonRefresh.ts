@@ -19,7 +19,7 @@ function parseItem(value: unknown): RefreshItem | null {
     if (typeof value !== "object" || value === null) return null;
     const { videoId, version, unison, ranking } = value as Record<string, unknown>;
     if (!isValidVideoId(videoId) || !isRankingVersion(version)) return null;
-    if (!isRankingPayload(ranking, videoId)) return null;
+    if (!isRankingPayload(ranking, videoId) || ranking.version !== version) return null;
 
     const lookup = unison as { found?: unknown; data?: unknown } | null;
     if (lookup?.found === true && isUnisonLyrics(lookup.data)) {
@@ -86,23 +86,39 @@ export class UnisonRefresh extends OpenAPIRoute {
             return c.json({ ok: false, error: `items must be an array of 1 to ${MAX_ITEMS} entries` }, 400);
         }
 
-        const items = body.items.map(parseItem).filter((item): item is RefreshItem => item !== null);
-        const skipped = body.items.length - items.length;
-        if (skipped > 0) observe({ unisonRefreshSkipped: skipped });
-        if (items.length === 0) return c.json({ ok: true, written: 0 });
-
+        // An item that fails validation is still a sign its video changed. Unison only falls back to
+        // invalidation when the whole push fails, so tombstone those videos here instead of keeping stale copies.
         const unison = new Unison(c.env);
         const ranking = new Ranking(c.env);
         const now = Date.now();
-        const results = await c.env.DB.batch(items.flatMap(item => [
-            unison.refreshStatement(item.videoId, item.unison, item.version, now),
-            ranking.refreshStatement(item.videoId, item.version, item.ranking, now),
-        ]));
+        const statements: D1PreparedStatement[] = [];
+        const writes: number[] = []; // index of each valid item's first statement; it has two
+        let skipped = 0;
+        for (const raw of body.items) {
+            const item = parseItem(raw);
+            if (item) {
+                writes.push(statements.length);
+                statements.push(
+                    unison.refreshStatement(item.videoId, item.unison, item.version, now),
+                    ranking.refreshStatement(item.videoId, item.version, item.ranking, now),
+                );
+                continue;
+            }
+            skipped++;
+            const videoId = (raw as { videoId?: unknown } | null)?.videoId;
+            if (isValidVideoId(videoId)) {
+                statements.push(...unison.invalidateStatements([videoId], now), ranking.invalidateStatement([videoId], now));
+            }
+        }
+        if (skipped > 0) observe({ unisonRefreshSkipped: skipped });
+        if (statements.length === 0) return c.json({ ok: true, written: 0 });
+
+        const results = await c.env.DB.batch(statements);
 
         // An item counts as written when either of its two caches took the new version.
         let written = 0;
-        for (let i = 0; i < items.length; i++) {
-            if ((results[2 * i].meta.changes ?? 0) > 0 || (results[2 * i + 1].meta.changes ?? 0) > 0) written++;
+        for (const i of writes) {
+            if ((results[i].meta.changes ?? 0) > 0 || (results[i + 1].meta.changes ?? 0) > 0) written++;
         }
         return c.json({ ok: true, written });
     }

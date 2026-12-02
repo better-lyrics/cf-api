@@ -152,7 +152,10 @@ export class Unison {
         `).bind(videoId, lookup.found ? 1 : 0, payload, fetchStartedAt, version).run();
     }
 
-    /** A refresh push from Unison: written only when `version` is newer than the stored one. */
+    /**
+     * A refresh push from Unison: written when `version` is newer than the stored one, or equal to it while
+     * the row isn't a tombstone (a live write-back can store a version before its push arrives).
+     */
     refreshStatement(videoId: string, lookup: UnisonLookup, version: number, now: number): D1PreparedStatement {
         const shared = sharedLookup(lookup);
         return this.env.DB.prepare(`
@@ -164,6 +167,7 @@ export class Unison {
                 fetched_at = excluded.fetched_at,
                 version = excluded.version
             WHERE excluded.version > unison_cache.version
+               OR (excluded.version = unison_cache.version AND unison_cache.found IS NOT NULL)
         `).bind(videoId, shared.found ? 1 : 0, shared.found ? JSON.stringify(shared.data) : null, now, version);
     }
 
