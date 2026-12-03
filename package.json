@@ -26,5 +26,10 @@
         "itty-router": "^5.0.22",
         "pako": "^2.1.0",
         "zod": "^3.25.76"
+    },
+    "overrides": {
+        "cloudflare": {
+            "formdata-node": "^6.0.3"
+        }
     }
 }
