@@ -11,20 +11,11 @@ workers_dev = true
 # `npx wrangler preview` instead (see the [previews] block below).
 preview_urls = false
 
-# Wrangler replaces the Worker's whole set of Custom Domains on deploy, so the
-# production domain must stay listed here next to the Preview-only one.
-[[routes]]
-pattern = "lyrics.api.dacubeking.com"
-custom_domain = true
-previews_enabled = false
-
-# Previews are served at <preview-name>.cf-api-previews.dacubeking.com
-# (and <deployment-id>-<preview-name>.cf-api-previews.dacubeking.com).
-[[routes]]
-pattern = "cf-api-previews.dacubeking.com"
-custom_domain = true
-previews_enabled = true
-enabled = false
+# Custom Domains are managed in the dashboard, not here: lyrics.api.dacubeking.com serves
+# production, and cf-api-previews.dacubeking.com serves Previews only
+# (<preview-name>.cf-api-previews.dacubeking.com). Don't add [[routes]] for them: Wrangler
+# then replaces the Worker's whole set of Custom Domains on deploy, and the Wrangler
+# bundled in @cloudflare/vitest-pool-workers can't parse the previews_enabled field.
 
 # Workers Logs
 # Docs: https://developers.cloudflare.com/workers/observability/logs/workers-logs/
