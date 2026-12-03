@@ -2,19 +2,9 @@ import { OpenAPIRoute, OpenAPIRouteSchema } from "chanfana";
 import { z } from "zod";
 import { AppContext } from "../types";
 import { isValidVideoId, Unison } from "../providers/Unison";
+import { matchesAnySecret } from "../auth";
 
 const MAX_VIDEO_IDS = 500;
-
-async function matchesSecret(header: string | undefined, secret: string | undefined): Promise<boolean> {
-    if (!secret || !header?.startsWith("Bearer ")) return false;
-    const encoder = new TextEncoder();
-    // Hash both sides so timingSafeEqual always compares equal-length buffers.
-    const [provided, expected] = await Promise.all([
-        crypto.subtle.digest("SHA-256", encoder.encode(header.slice(7).trim())),
-        crypto.subtle.digest("SHA-256", encoder.encode(secret)),
-    ]);
-    return crypto.subtle.timingSafeEqual(provided, expected);
-}
 
 export class UnisonInvalidate extends OpenAPIRoute {
     schema: OpenAPIRouteSchema = {
@@ -52,7 +42,9 @@ export class UnisonInvalidate extends OpenAPIRoute {
     };
 
     async handle(c: AppContext) {
-        if (!(await matchesSecret(c.req.header("Authorization"), c.env.UNISON_INVALIDATE_SECRET))) {
+        const authorization = c.req.header("Authorization");
+        const provided = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : null;
+        if (!(await matchesAnySecret(provided, [c.env.UNISON_INVALIDATE_SECRET]))) {
             return c.json({ success: false, error: "Unauthorized" }, 403);
         }
 

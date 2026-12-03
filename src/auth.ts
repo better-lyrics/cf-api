@@ -3,6 +3,24 @@
 import { observe } from './observability';
 import { env } from 'cloudflare:workers';
 
+const sha256 = (value: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+
+/**
+ * Checks a client-supplied secret against one or more expected secrets in constant time.
+ * Both sides are hashed so timingSafeEqual always compares equal-length buffers, and every
+ * expected secret is checked so the response time doesn't reveal which one (if any) matched.
+ */
+export async function matchesAnySecret(provided: string | null | undefined, secrets: (string | null | undefined)[]): Promise<boolean> {
+    const expected = secrets.filter((secret): secret is string => !!secret);
+    if (!provided || expected.length === 0) return false;
+    const [providedHash, ...expectedHashes] = await Promise.all([provided, ...expected].map(sha256));
+    let matched = false;
+    for (const hash of expectedHashes) {
+        if (crypto.subtle.timingSafeEqual(providedHash, hash)) matched = true;
+    }
+    return matched;
+}
+
 interface TurnstileVerificationResponse {
     'success': boolean;
     'error-codes'?: string[];

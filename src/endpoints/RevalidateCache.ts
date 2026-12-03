@@ -2,7 +2,7 @@ import { OpenAPIRoute, OpenAPIRouteSchema } from "chanfana";
 import { z } from "zod";
 import { LyricsService } from "../services/LyricsService";
 import { AppContext } from "../types";
-import { verifyTurnstileToken, verifyJwt, jwtFailureMessage } from "../auth";
+import { matchesAnySecret, verifyTurnstileToken, verifyJwt, jwtFailureMessage } from "../auth";
 
 export class RevalidateCache extends OpenAPIRoute {
     schema: OpenAPIRouteSchema = {
@@ -60,7 +60,7 @@ export class RevalidateCache extends OpenAPIRoute {
 
             // 1. Check Admin Key
             if (apiKey) {
-                if (adminKeys.includes(apiKey)) {
+                if (await matchesAnySecret(apiKey, adminKeys)) {
                     isAuthorized = true;
                 } else {
                     failures.push({ method: 'admin_key', reason: 'invalid_admin_key' });
