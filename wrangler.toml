@@ -3,10 +3,28 @@ name = "better-lyrics-cf-api"
 main = "src/index.ts"
 compatibility_date = "2025-01-09"
 compatibility_flags = ["nodejs_compat"]
+# Production stays on <name>.<subdomain>.workers.dev; it only ever serves the deployed version.
+workers_dev = true
+
 # Version URLs (<version>-better-lyrics-cf-api.<subdomain>.workers.dev) run old code
 # against production secrets and data, so keep them off. Test branches with
 # `npx wrangler preview` instead (see the [previews] block below).
 preview_urls = false
+
+# Wrangler replaces the Worker's whole set of Custom Domains on deploy, so the
+# production domain must stay listed here next to the Preview-only one.
+[[routes]]
+pattern = "lyrics.api.dacubeking.com"
+custom_domain = true
+previews_enabled = false
+
+# Previews are served at <preview-name>.cf-api-previews.dacubeking.com
+# (and <deployment-id>-<preview-name>.cf-api-previews.dacubeking.com).
+[[routes]]
+pattern = "cf-api-previews.dacubeking.com"
+custom_domain = true
+previews_enabled = true
+enabled = false
 
 # Workers Logs
 # Docs: https://developers.cloudflare.com/workers/observability/logs/workers-logs/
