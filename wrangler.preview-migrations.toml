@@ -1,0 +1,11 @@
+# Applies D1 migrations to the database that Worker Previews use. Keep it pointed at the
+# same database as [[previews.d1_databases]] in wrangler.toml:
+#   npx wrangler d1 migrations apply PREVIEW_DB --remote --config wrangler.preview-migrations.toml
+# Docs: https://developers.cloudflare.com/workers/previews/resources/#d1-migrations
+name = "better-lyrics-cf-api"
+
+[[d1_databases]]
+binding = "PREVIEW_DB"
+database_name = "lyrics-preview"
+database_id = "a0e07b42-ba20-477e-88a3-59dc7d7c320a"
+migrations_dir = "migrations"

@@ -2,7 +2,7 @@ import { OpenAPIRoute, OpenAPIRouteSchema } from "chanfana";
 import { z } from "zod";
 import { CacheService } from "../services/CacheService";
 import { AppContext } from "../types";
-import { verifyTurnstileToken } from "../auth";
+import { matchesAnySecret, verifyTurnstileToken } from "../auth";
 
 export class DeleteCache extends OpenAPIRoute {
     schema: OpenAPIRouteSchema = {
@@ -45,7 +45,7 @@ export class DeleteCache extends OpenAPIRoute {
             const failures: { method: string; reason: string }[] = [];
 
             if (apiKey) {
-                if (adminKeys.includes(apiKey)) {
+                if (await matchesAnySecret(apiKey, adminKeys)) {
                     isAuthorized = true;
                 } else {
                     failures.push({ method: 'admin_key', reason: 'invalid_admin_key' });

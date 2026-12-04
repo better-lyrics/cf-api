@@ -3,7 +3,19 @@ name = "better-lyrics-cf-api"
 main = "src/index.ts"
 compatibility_date = "2025-01-09"
 compatibility_flags = ["nodejs_compat"]
-preview_urls = true
+# Production stays on <name>.<subdomain>.workers.dev; it only ever serves the deployed version.
+workers_dev = true
+
+# Version URLs (<version>-better-lyrics-cf-api.<subdomain>.workers.dev) run old code
+# against production secrets and data, so keep them off. Test branches with
+# `npx wrangler preview` instead (see the [previews] block below).
+preview_urls = false
+
+# Custom Domains are managed in the dashboard, not here: lyrics.api.dacubeking.com serves
+# production, and cf-api-previews.dacubeking.com serves Previews only
+# (<preview-name>.cf-api-previews.dacubeking.com). Don't add [[routes]] for them: Wrangler
+# then replaces the Worker's whole set of Custom Domains on deploy, and the Wrangler
+# bundled in @cloudflare/vitest-pool-workers can't parse the previews_enabled field.
 
 # Workers Logs
 # Docs: https://developers.cloudflare.com/workers/observability/logs/workers-logs/
@@ -75,3 +87,25 @@ namespace_id = "1298"
 
 [triggers]
 crons = ["0 * * * *"]
+
+# Worker Previews: `npx wrangler preview` deploys the current branch as an isolated
+# Preview. Previews don't inherit production settings, so every binding here points at
+# a preview resource. Secrets come from the Preview base config
+# (`npx wrangler preview base-config secret put <NAME>`), never production values.
+# Docs: https://developers.cloudflare.com/workers/previews/configuration/
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "lyrics-preview"
+database_id = "a0e07b42-ba20-477e-88a3-59dc7d7c320a"
+
+[[previews.r2_buckets]]
+binding = "LYRICS_BUCKET"
+bucket_name = "lyrics-bucket-preview"
+
+[[previews.ratelimits]]
+name = "RATE_LIMIT"
+namespace_id = "1299"
+
+  [previews.ratelimits.simple]
+  limit = 20
+  period = 60

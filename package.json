@@ -16,7 +16,7 @@
         "eslint": "^9.19.0",
         "typescript": "^5.5.2",
         "typescript-eslint": "^8.21.0",
-        "wrangler": "^4.4.0"
+        "wrangler": "^4.170.0"
     },
     "dependencies": {
         "@cloudflare/vitest-pool-workers": "^0.8.68",
@@ -26,5 +26,10 @@
         "itty-router": "^5.0.22",
         "pako": "^2.1.0",
         "zod": "^3.25.76"
+    },
+    "overrides": {
+        "cloudflare": {
+            "formdata-node": "^6.0.3"
+        }
     }
 }
