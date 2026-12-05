@@ -74,7 +74,10 @@ export class Binimum {
 
         observe({ binimumSearch: { responseStatus: searchResponse.status, isrcUsed: !!normalizeIsrc(params.isrc) } });
 
-        if (!searchResponse.ok) return null;
+        // Only a 404 means "no lyrics". Anything else (429, 5xx) is a failure, so it must not be
+        // cached as a negative answer.
+        if (searchResponse.status === 404) return null;
+        if (!searchResponse.ok) throw new Error(`Binimum search failed with ${searchResponse.status}`);
 
         const searchData = await searchResponse.json() as BinimumSearchResponse;
         const selected = searchData.results?.[0];
@@ -86,7 +89,7 @@ export class Binimum {
 
         observe({ binimumFetch: { responseStatus: ttmlResponse.status } });
 
-        if (!ttmlResponse.ok) return null;
+        if (!ttmlResponse.ok) throw new Error(`Binimum lyrics fetch failed with ${ttmlResponse.status}`);
 
         const ttml = await ttmlResponse.text();
         if (!ttml) return null;
