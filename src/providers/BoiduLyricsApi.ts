@@ -1,6 +1,7 @@
 import { addAwait, observe } from '../observability';
 import { CacheService, SaveLyricsData, SourcePlatform } from '../services/CacheService';
 import { Env } from '../types';
+import { invalidateAfterSave } from '../partners';
 
 const Constants = {
     LYRICS_API_URL: 'https://api.betterlyrics.org/getLyrics'
@@ -123,14 +124,14 @@ export class BoiduLyricsApi {
                     addAwait(this.cacheService.touchGoLyrics("youtube_music", videoId));
                 }
             } else {
-                addAwait(
+                addAwait(invalidateAfterSave(this.env, videoId, !!cachedData,
                     this.saveCache({
                         source_track_id: videoId,
                         source_platform: "youtube_music",
                         lyric_format: "ttml",
                         lyric_content: ttml,
                     })
-                );
+                ));
             }
 
             this.clearNegative(videoId);

@@ -1,6 +1,7 @@
 import { addAwait, observe } from '../observability';
 import { CacheService, SaveLyricsData, SourcePlatform } from '../services/CacheService';
 import { Env } from '../types';
+import { invalidateAfterSave } from '../partners';
 
 const BINIMUM_API_URL = 'https://lyrics-api.binimum.org/';
 const ISRC_REGEX = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
@@ -126,7 +127,7 @@ export class Binimum {
                 lyric_format: 'ttml',
                 lyric_content: result.lyrics,
             };
-            addAwait(this.cacheService.saveBinimumLyrics(saveData, result.timingType));
+            addAwait(invalidateAfterSave(this.env, videoId, !!cachedData, this.cacheService.saveBinimumLyrics(saveData, result.timingType)));
 
         }
 

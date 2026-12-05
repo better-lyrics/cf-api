@@ -1,6 +1,7 @@
 import { Env } from '../types';
 import pako from 'pako';
 import { addAwait } from '../observability';
+import { queuePartnerInvalidation } from '../partners';
 import type { SpicyLyrics, SpicyTimingType } from '../providers/Spicy';
 
 export type LyricType = 'rich_sync' | 'normal_sync' | 'ttml';
@@ -199,7 +200,8 @@ export class CacheService {
     }
 
     async deleteSpicyLyrics(videoId: string) {
-        return this.deleteR2BackedRow('spicy_lyrics_cache', videoId);
+        await this.deleteR2BackedRow('spicy_lyrics_cache', videoId);
+        await queuePartnerInvalidation(this.env, [videoId]);
     }
 
     async deleteSpicyLyricsUpdatedBefore(cutoff: number): Promise<number> {
@@ -207,13 +209,15 @@ export class CacheService {
         for (;;) {
             // D1 allows at most 100 bound parameters per statement.
             const { results } = await this.env.DB.prepare(
-                "SELECT rowid AS id, r2_key FROM spicy_lyrics_cache WHERE last_updated_at < ?1 LIMIT 99"
-            ).bind(cutoff).all<{ id: number, r2_key: string }>();
+                "SELECT rowid AS id, video_id, r2_key FROM spicy_lyrics_cache WHERE last_updated_at < ?1 LIMIT 99"
+            ).bind(cutoff).all<{ id: number, video_id: string, r2_key: string }>();
             if (results.length === 0) return deleted;
 
             await this.env.LYRICS_BUCKET.delete(results.map(row => row.r2_key));
             await this.env.DB.prepare(`DELETE FROM spicy_lyrics_cache WHERE rowid IN (${results.map((_, i) => `?${i + 1}`).join(', ')})`)
                 .bind(...results.map(row => row.id)).run();
+            // Spicy's terms don't allow keeping its lyrics past 30 days, so partners drop them too.
+            await queuePartnerInvalidation(this.env, results.map(row => row.video_id));
             deleted += results.length;
         }
     }
@@ -330,5 +334,8 @@ export class CacheService {
 
          // 4. Delete negative cache
          await this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_track_id = ?1").bind(videoId).run();
+
+         // 5. Tell partners to drop their copies too
+         await queuePartnerInvalidation(this.env, [videoId]);
     }
 }

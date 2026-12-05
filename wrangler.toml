@@ -85,8 +85,19 @@ namespace_id = "1298"
   limit = 20
   period = 60
 
+# Per-minute limit on partner API keys (keyed by partner id). Counted per Cloudflare location, so it
+# is approximate; the daily limit in PARTNERS is the hard ceiling. See src/partners.ts.
+[[ratelimits]]
+name = "PARTNER_RATE_LIMIT"
+namespace_id = "1300"
+
+  [ratelimits.simple]
+  limit = 1200
+  period = 60
+
 [triggers]
-crons = ["0 * * * *"]
+# Hourly: purge expired cache rows. Every 10 minutes: send queued partner invalidation callbacks.
+crons = ["0 * * * *", "*/10 * * * *"]
 
 # Worker Previews: `npx wrangler preview` deploys the current branch as an isolated
 # Preview. Previews don't inherit production settings, so every binding here points at
@@ -108,4 +119,12 @@ namespace_id = "1299"
 
   [previews.ratelimits.simple]
   limit = 20
+  period = 60
+
+[[previews.ratelimits]]
+name = "PARTNER_RATE_LIMIT"
+namespace_id = "1301"
+
+  [previews.ratelimits.simple]
+  limit = 1200
   period = 60
