@@ -6,6 +6,7 @@ import {
     findPartner,
     getPartners,
     invalidateAfterSave,
+    invalidateIfNegativeCleared,
     queuePartnerInvalidation,
     sendQueuedInvalidations,
     DEFAULT_DAILY_LIMIT,
@@ -180,6 +181,13 @@ describe('partner invalidation callbacks', () => {
         await invalidateAfterSave(testEnv, 'failed', true, Promise.resolve(false));
         await invalidateAfterSave(testEnv, 'changed', true, Promise.resolve(true));
         expect((await queued()).map(row => row.video_id)).toEqual(['changed']);
+    });
+
+    it('queues a video when finding lyrics cleared a "no lyrics" entry', async () => {
+        const cleared = (changes: number) => Promise.resolve({ meta: { changes } } as unknown as D1Result);
+        await invalidateIfNegativeCleared(testEnv, 'never-negative', cleared(0));
+        await invalidateIfNegativeCleared(testEnv, 'was-negative', cleared(1));
+        expect((await queued()).map(row => row.video_id)).toEqual(['was-negative']);
     });
 
     it('does not queue anything when no partner has a callback', async () => {

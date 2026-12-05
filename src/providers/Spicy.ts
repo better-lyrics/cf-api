@@ -1,7 +1,7 @@
 import { addAwait, observe } from '../observability';
 import { CacheService, CachedSpicyLyrics, SourcePlatform } from '../services/CacheService';
 import { Env } from '../types';
-import { invalidateAfterSave } from '../partners';
+import { invalidateAfterSave, invalidateIfNegativeCleared } from '../partners';
 import { findSpotifyTrackId, SpotifyLookupParameters } from './SpotifyLookup';
 import { spicyToTtml, SpicyLyricsBody } from './spicyTtml';
 
@@ -109,8 +109,8 @@ export class Spicy {
         } else {
             addAwait(invalidateAfterSave(this.env, videoId, !!cachedData, this.cacheService.saveSpicyLyrics('youtube_music', videoId, data)));
         }
-        addAwait(this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
-            .bind(SOURCE_PLATFORM, videoId).run());
+        addAwait(invalidateIfNegativeCleared(this.env, videoId, this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
+            .bind(SOURCE_PLATFORM, videoId).run()));
 
         return { ...data, lastUpdatedAt: now() };
     }

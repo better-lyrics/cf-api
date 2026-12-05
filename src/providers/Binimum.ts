@@ -1,7 +1,7 @@
 import { addAwait, observe } from '../observability';
 import { CacheService, SaveLyricsData, SourcePlatform } from '../services/CacheService';
 import { Env } from '../types';
-import { invalidateAfterSave } from '../partners';
+import { invalidateAfterSave, invalidateIfNegativeCleared } from '../partners';
 
 const BINIMUM_API_URL = 'https://lyrics-api.binimum.org/';
 const ISRC_REGEX = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
@@ -131,8 +131,8 @@ export class Binimum {
 
         }
 
-        addAwait(this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
-            .bind(SOURCE_PLATFORM, videoId).run());
+        addAwait(invalidateIfNegativeCleared(this.env, videoId, this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
+            .bind(SOURCE_PLATFORM, videoId).run()));
 
         return result;
     }

@@ -86,7 +86,9 @@ limit, the API answers `429` with a `Retry-After` header. Partner requests skip 
 response cache, since partners keep their own cache.
 
 Partners with a callback are told when lyrics we have served for a video change or are removed
-(a provider refetch that finds different lyrics, an admin cache delete, or Spicy lyrics expiring).
+(a provider refetch that finds different lyrics, a provider finding lyrics where it had none, an
+admin cache delete, or Spicy lyrics expiring). Callbacks don't cover `unison` events, which can be
+personalized per caller, so partners must not cache responses requested with `unison=1`.
 Changed videos are queued in D1 and sent every 10 minutes, at least a minute after the change, as
 
 ```

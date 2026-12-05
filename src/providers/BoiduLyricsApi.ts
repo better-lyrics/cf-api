@@ -1,7 +1,7 @@
 import { addAwait, observe } from '../observability';
 import { CacheService, SaveLyricsData, SourcePlatform } from '../services/CacheService';
 import { Env } from '../types';
-import { invalidateAfterSave } from '../partners';
+import { invalidateAfterSave, invalidateIfNegativeCleared } from '../partners';
 
 const Constants = {
     LYRICS_API_URL: 'https://api.betterlyrics.org/getLyrics'
@@ -81,8 +81,8 @@ export class BoiduLyricsApi {
     }
 
     private clearNegative(videoId: string): void {
-        addAwait(this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
-            .bind(this.sourceName, videoId).run());
+        addAwait(invalidateIfNegativeCleared(this.env, videoId, this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
+            .bind(this.sourceName, videoId).run()));
     }
 
     private async fetchAndSave(videoId: string, providerParameters: BoiduLyricsApiParameters, cachedData?: { lyrics: any[], lastUpdatedAt: number } | null): Promise<BoiduLyrics | null> {

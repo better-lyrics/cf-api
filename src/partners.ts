@@ -174,6 +174,14 @@ export function invalidateAfterSave(env: Env, videoId: string, replacedEarlierLy
     return save.then(saved => saved ? queuePartnerInvalidation(env, [videoId]) : undefined);
 }
 
+/**
+ * Wraps deleting a provider's "no lyrics" entry after it found lyrics. If an entry was there, we had been
+ * answering "no lyrics" from that provider, so partners that cached that answer are told to refetch.
+ */
+export function invalidateIfNegativeCleared(env: Env, videoId: string, clear: Promise<D1Result>): Promise<unknown> {
+    return clear.then(result => (result?.meta?.changes ?? 0) > 0 ? queuePartnerInvalidation(env, [videoId]) : undefined);
+}
+
 async function sendCallback(partner: Partner, videoIds: string[], fetcher: typeof fetch): Promise<boolean> {
     try {
         const response = await fetcher(partner.callbackUrl!, {

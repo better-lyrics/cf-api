@@ -1,7 +1,7 @@
 import { observe, addAwait } from '../observability';
 import { CacheService } from '../services/CacheService';
 import { Env } from '../types';
-import { invalidateAfterSave } from '../partners';
+import { invalidateAfterSave, invalidateIfNegativeCleared } from '../partners';
 
 const LRCLIB_API = 'https://lrclib.net/api/get';
 
@@ -83,8 +83,8 @@ export class LrcLib {
                 })));
             }
 
-            addAwait(this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
-                .bind('lrclib', videoId).run());
+            addAwait(invalidateIfNegativeCleared(this.env, videoId, this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
+                .bind('lrclib', videoId).run()));
 
             return {
                 synced: json.syncedLyrics,
