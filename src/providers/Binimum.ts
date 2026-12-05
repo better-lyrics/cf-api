@@ -6,7 +6,8 @@ const BINIMUM_API_URL = 'https://lyrics-api.binimum.org/';
 const ISRC_REGEX = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
 const SOURCE_PLATFORM: SourcePlatform = 'binimum';
 
-const DEFAULT_REFETCH_THRESHOLD = 2 * 86400;
+// Cached lyrics are rechecked with the provider at most about once a week.
+const DEFAULT_REFETCH_THRESHOLD = 7 * 86400;
 const DEFAULT_REFETCH_CHANCE = 0.15;
 
 export interface BinimumParameters {
@@ -73,7 +74,10 @@ export class Binimum {
 
         observe({ binimumSearch: { responseStatus: searchResponse.status, isrcUsed: !!normalizeIsrc(params.isrc) } });
 
-        if (!searchResponse.ok) return null;
+        // Only a 404 means "no lyrics". Anything else (429, 5xx) is a failure, so it must not be
+        // cached as a negative answer.
+        if (searchResponse.status === 404) return null;
+        if (!searchResponse.ok) throw new Error(`Binimum search failed with ${searchResponse.status}`);
 
         const searchData = await searchResponse.json() as BinimumSearchResponse;
         const selected = searchData.results?.[0];
@@ -85,7 +89,8 @@ export class Binimum {
 
         observe({ binimumFetch: { responseStatus: ttmlResponse.status } });
 
-        if (!ttmlResponse.ok) return null;
+        if (ttmlResponse.status === 404) return null; // a dead lyrics link stays dead
+        if (!ttmlResponse.ok) throw new Error(`Binimum lyrics fetch failed with ${ttmlResponse.status}`);
 
         const ttml = await ttmlResponse.text();
         if (!ttml) return null;
@@ -138,7 +143,7 @@ export class Binimum {
             const negativeStatus = await this.cacheService.getNegative(SOURCE_PLATFORM, videoId);
             if (negativeStatus.hit) {
                 if (negativeStatus.stale && cachedData) {
-                    addAwait(this.fetchAndSave(videoId, params, cachedData));
+                    addAwait(this.fetchAndSave(videoId, params, cachedData).catch(e => observe({ binimumRefetchError: e?.message ?? String(e) })));
                 }
                 if (!negativeStatus.stale && !cachedData) return null;
             }
@@ -150,7 +155,7 @@ export class Binimum {
 
                 if (now - cachedData.lastUpdatedAt > threshold && Math.random() < chance) {
                     observe({ binimumCacheRefetch: true });
-                    addAwait(this.fetchAndSave(videoId, params, cachedData));
+                    addAwait(this.fetchAndSave(videoId, params, cachedData).catch(e => observe({ binimumRefetchError: e?.message ?? String(e) })));
                 }
 
                 let ttml: string | null = null;

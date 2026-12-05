@@ -25,8 +25,11 @@ export interface NegativeCacheData {
     source_track_id: string;
 }
 
-const DEFAULT_NEGATIVE_CACHE_TTL = 0;
-const DEFAULT_NEGATIVE_CACHE_TTL_LRCLIB = 0;
+// How long a "provider has no lyrics for this video" answer is trusted before the provider is asked again.
+const DEFAULT_NEGATIVE_CACHE_TTL = 2 * 86400;
+const DEFAULT_NEGATIVE_CACHE_TTL_LRCLIB = 86400; // LRCLib gets community uploads, so it is rechecked sooner
+// Concurrent requests that all find a stale negative entry only rewrite it once per this window.
+const NEGATIVE_REWRITE_WINDOW = 3600;
 const DEFAULT_NEGATIVE_CACHE_TTL_SPICY = 3 * 86400;
 
 export class CacheService {
@@ -40,14 +43,6 @@ export class CacheService {
         const result = await stmt.bind(source_track_id, source_platform).first<{ r2_key: string, last_accessed_at: number, last_updated_at: number }>();
 
         if (!result) return null;
-
-        const now = Math.floor(Date.now() / 1000);
-        if (now - result.last_accessed_at > 86400) {
-             addAwait(
-                this.env.DB.prepare(`UPDATE ${tableName} SET last_accessed_at = ?1 WHERE video_id = ?2 AND source_platform = ?3`)
-                .bind(now, source_track_id, source_platform).run()
-            );
-        }
 
         const lastUpdatedAt = result.last_updated_at || result.last_accessed_at;
 
@@ -130,14 +125,6 @@ export class CacheService {
 
         if (!result) return null;
 
-        const now = Math.floor(Date.now() / 1000);
-        if (now - result.last_accessed_at > 86400) {
-            addAwait(
-                this.env.DB.prepare("UPDATE binimum_lyrics_cache SET last_accessed_at = ?1 WHERE video_id = ?2 AND source_platform = ?3")
-                    .bind(now, source_track_id, source_platform).run()
-            );
-        }
-
         const lastUpdatedAt = result.last_updated_at || result.last_accessed_at;
 
         const object = await this.env.LYRICS_BUCKET.get(result.r2_key);
@@ -176,14 +163,6 @@ export class CacheService {
         `).bind(source_track_id, source_platform).first<{ r2_key: string, spotify_id: string, timing_type: SpicyTimingType | null, attribution: string | null, last_accessed_at: number, last_updated_at: number }>();
 
         if (!result) return null;
-
-        const now = Math.floor(Date.now() / 1000);
-        if (now - result.last_accessed_at > 86400) {
-            addAwait(
-                this.env.DB.prepare("UPDATE spicy_lyrics_cache SET last_accessed_at = ?1 WHERE video_id = ?2 AND source_platform = ?3")
-                    .bind(now, source_track_id, source_platform).run()
-            );
-        }
 
         const object = await this.env.LYRICS_BUCKET.get(result.r2_key);
         if (!object) return null;
@@ -255,14 +234,6 @@ export class CacheService {
 
         if (!result) return null;
 
-        const now = Math.floor(Date.now() / 1000);
-        if (now - result.last_accessed_at > 86400) {
-            addAwait(
-                this.env.DB.prepare("UPDATE lrclib_cache SET last_accessed_at = ?1 WHERE video_id = ?2 AND source_platform = ?3")
-                    .bind(now, source_track_id, source_platform).run()
-            );
-        }
-
         const lastUpdatedAt = result.last_updated_at || result.last_accessed_at;
 
         const object = await this.env.LYRICS_BUCKET.get(result.r2_key);
@@ -330,12 +301,14 @@ export class CacheService {
 
     async saveNegative(source_platform: SourcePlatform, source_track_id: string): Promise<void> {
         const now = Math.floor(Date.now() / 1000);
-        // Using UPSERT to update timestamp if it already exists (e.g. extending negative cache or re-affirming it)
+        // Re-affirming an existing entry restarts its TTL, but an entry written in the last
+        // NEGATIVE_REWRITE_WINDOW seconds is left alone so a burst of requests writes it once.
         await this.env.DB.prepare(`
             INSERT INTO negative_mappings (source_platform, source_track_id, created_at)
             VALUES (?1, ?2, ?3)
             ON CONFLICT(source_platform, source_track_id) DO UPDATE SET created_at = ?3
-        `).bind(source_platform, source_track_id, now).run();
+            WHERE negative_mappings.created_at <= ?3 - ?4
+        `).bind(source_platform, source_track_id, now, NEGATIVE_REWRITE_WINDOW).run();
     }
 
     async deleteCache(videoId: string): Promise<void> {

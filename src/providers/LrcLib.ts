@@ -113,7 +113,7 @@ export class LrcLib {
 
             if (cachedData) {
                 const now = Math.floor(Date.now() / 1000);
-                const threshold = this.env.REFETCH_THRESHOLD ? parseInt(this.env.REFETCH_THRESHOLD) : 1 * 86400;
+                const threshold = this.env.REFETCH_THRESHOLD ? parseInt(this.env.REFETCH_THRESHOLD) : 7 * 86400; // recheck at most about once a week
                 const chance = this.env.REFETCH_CHANCE ? parseFloat(this.env.REFETCH_CHANCE) : 0.2;
 
                 if (now - cachedData.lastUpdatedAt > threshold) {
