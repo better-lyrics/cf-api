@@ -14,7 +14,8 @@ export interface BoiduLyricsApiParameters {
     videoId: string;
 }
 
-const DEFAULT_REFETCH_THRESHOLD = 2 * 86400;
+// Cached lyrics are rechecked with the provider at most about once a week.
+const DEFAULT_REFETCH_THRESHOLD = 7 * 86400;
 const DEFAULT_REFETCH_CHANCE = 1;
 export interface BoiduLyrics {
     lyrics: string | null;

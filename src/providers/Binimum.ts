@@ -6,7 +6,8 @@ const BINIMUM_API_URL = 'https://lyrics-api.binimum.org/';
 const ISRC_REGEX = /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/;
 const SOURCE_PLATFORM: SourcePlatform = 'binimum';
 
-const DEFAULT_REFETCH_THRESHOLD = 2 * 86400;
+// Cached lyrics are rechecked with the provider at most about once a week.
+const DEFAULT_REFETCH_THRESHOLD = 7 * 86400;
 const DEFAULT_REFETCH_CHANCE = 0.15;
 
 export interface BinimumParameters {

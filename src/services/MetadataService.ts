@@ -1,4 +1,4 @@
-import { addAwait, observe } from "../observability";
+import { observe } from "../observability";
 import { Env } from "../types";
 
 const youtubeSnippetAPI = "https://www.googleapis.com/youtube/v3/videos";
@@ -99,15 +99,6 @@ export class MetadataService {
         }
 
         observe({ youtubeCacheLookup: { videoId, hit: true } });
-
-        const now = Math.floor(Date.now() / 1000);
-        // Update last_accessed_at if > 1 day
-        if (now - result.last_accessed_at > 86400) {
-            const updateTimestampPromise = this.env.DB.prepare(
-                'UPDATE youtube_cache SET last_accessed_at = ?1 WHERE video_id = ?2'
-            ).bind(now, videoId).run();
-            addAwait(updateTimestampPromise);
-        }
 
         return {
             videoId,
