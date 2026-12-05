@@ -89,6 +89,7 @@ export class Binimum {
 
         observe({ binimumFetch: { responseStatus: ttmlResponse.status } });
 
+        if (ttmlResponse.status === 404) return null; // a dead lyrics link stays dead
         if (!ttmlResponse.ok) throw new Error(`Binimum lyrics fetch failed with ${ttmlResponse.status}`);
 
         const ttml = await ttmlResponse.text();
@@ -142,7 +143,7 @@ export class Binimum {
             const negativeStatus = await this.cacheService.getNegative(SOURCE_PLATFORM, videoId);
             if (negativeStatus.hit) {
                 if (negativeStatus.stale && cachedData) {
-                    addAwait(this.fetchAndSave(videoId, params, cachedData));
+                    addAwait(this.fetchAndSave(videoId, params, cachedData).catch(e => observe({ binimumRefetchError: e?.message ?? String(e) })));
                 }
                 if (!negativeStatus.stale && !cachedData) return null;
             }
@@ -154,7 +155,7 @@ export class Binimum {
 
                 if (now - cachedData.lastUpdatedAt > threshold && Math.random() < chance) {
                     observe({ binimumCacheRefetch: true });
-                    addAwait(this.fetchAndSave(videoId, params, cachedData));
+                    addAwait(this.fetchAndSave(videoId, params, cachedData).catch(e => observe({ binimumRefetchError: e?.message ?? String(e) })));
                 }
 
                 let ttml: string | null = null;
