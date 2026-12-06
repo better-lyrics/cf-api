@@ -7,6 +7,8 @@ export type RankingLiveResult = { ranking: RankingPayload } | { error: Error };
 /** A live ranking lookup: either Unison's `/rankings` or the ranking riding on the `/lyrics` call. */
 export interface RankingLiveRequest {
     startedAt: number;
+    /** Whether the lookup carried the caller's Unison key, so the ranking has their votes. */
+    personal: boolean;
     result: Promise<RankingLiveResult>;
 }
 
@@ -199,13 +201,17 @@ export class Ranking {
             if (!isRankingPayload(ranking, videoId)) throw new Error("Unison returned an invalid ranking");
             return { ranking };
         })().catch(error => ({ error: error instanceof Error ? error : new Error(String(error)) }));
-        return { startedAt, result };
+        return { startedAt, personal: keyId !== null, result };
     }
 
-    /** Reuses the ranking from the live `/lyrics?ranking=1` call instead of making a second request. */
-    static fromUnisonLive(videoId: string, live: UnisonLiveRequest): RankingLiveRequest {
+    /**
+     * Reuses the ranking from the live `/lyrics?ranking=1` call instead of making a second request.
+     * `keyId` is the key that call was made with.
+     */
+    static fromUnisonLive(videoId: string, live: UnisonLiveRequest, keyId: string | null): RankingLiveRequest {
         return {
             startedAt: live.startedAt,
+            personal: keyId !== null,
             result: live.result.then((result): RankingLiveResult => {
                 if ("error" in result) return result;
                 if (!isRankingPayload(result.ranking, videoId)) return { error: new Error("Unison returned no ranking") };
@@ -216,7 +222,10 @@ export class Ranking {
 
     /**
      * Emits `shared` from D1 when it holds a current copy, then `personal` from the live lookup (or an
-     * error), and writes the live ranking back when it is newer than the shared copy.
+     * error), and writes the live ranking back when it is newer than the shared copy. A live lookup made
+     * without the caller's key has no votes of theirs, so it is sent as `shared` too: the extension lets a
+     * `personal` ranking override the listener's own votes. A failed lookup is still a `personal` error,
+     * which tells the extension to ask Unison itself.
      */
     async stream(
         videoId: string,
@@ -230,17 +239,19 @@ export class Ranking {
             await emit({ stage: "shared", ranking: shared.ranking });
         }
 
-        const personal = await live.result;
-        if ("error" in personal) {
-            observe({ rankingError: personal.error.message });
+        const fresh = await live.result;
+        if ("error" in fresh) {
+            observe({ rankingError: fresh.error.message });
             await emit({ stage: "personal", error: true });
             return;
         }
 
-        await emit({ stage: "personal", ranking: personal.ranking });
+        await emit(live.personal
+            ? { stage: "personal", ranking: fresh.ranking }
+            : { stage: "shared", ranking: fresh.ranking });
 
-        if (!shared || personal.ranking.version > shared.version) {
-            waitUntil(this.saveShared(videoId, personal.ranking, live.startedAt).catch((e: any) => {
+        if (!shared || fresh.ranking.version > shared.version) {
+            waitUntil(this.saveShared(videoId, fresh.ranking, live.startedAt).catch((e: any) => {
                 observe({ rankingSharedWriteError: e?.message ?? String(e) });
             }));
         }

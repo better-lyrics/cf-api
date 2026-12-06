@@ -133,7 +133,7 @@ export class LyricsV2 extends OpenAPIRoute {
             const live = unison.startLive(validVideoId, keyId, wantsRanking
                 ? { ranking: true, exploreClient: form.explore === 'client' }
                 : {});
-            if (wantsRanking) rankingLive = Ranking.fromUnisonLive(validVideoId, live);
+            if (wantsRanking) rankingLive = Ranking.fromUnisonLive(validVideoId, live, keyId);
             unisonTask = unison.stream(
                 validVideoId,
                 keyId,

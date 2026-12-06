@@ -74,6 +74,7 @@ export interface RankingPayload {
 
 /** Data of the `ranking` SSE event, sent only when the request has `ranking=1`. */
 export type RankingEventData =
+  /** `shared` is the D1 copy, or a live lookup made without the caller's Unison key. */
   | { stage: 'shared', ranking: RankingPayload }
   | { stage: 'personal', ranking: RankingPayload }
   | { stage: 'personal', error: true };
