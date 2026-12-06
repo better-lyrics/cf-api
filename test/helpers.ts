@@ -21,10 +21,10 @@ export function parseEvents(text: string): SseEvent[] {
 }
 
 /** Posts to /v2/lyrics and returns every event, after all background work (including cache writes) settles. */
-export async function postLyrics(fields: Record<string, string>): Promise<SseEvent[]> {
+export async function postLyrics(fields: Record<string, string>, headers: Record<string, string> = {}): Promise<SseEvent[]> {
     const ctx = createExecutionContext();
     const response = await worker.fetch(
-        new Request('http://localhost/v2/lyrics', { method: 'POST', body: new URLSearchParams({ token: 'x', ...fields }) }),
+        new Request('http://localhost/v2/lyrics', { method: 'POST', headers, body: new URLSearchParams({ token: 'x', ...fields }) }),
         { ...testEnv, BYPASS_AUTH: 'true' },
         ctx,
     );

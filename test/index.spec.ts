@@ -17,4 +17,17 @@ describe('worker', () => {
 		const schema = await response.json() as { paths: Record<string, unknown> };
 		expect(Object.keys(schema.paths)).toEqual(expect.arrayContaining(['/v2/lyrics', '/unison/invalidate', '/unison/refresh']));
 	});
+
+	it('lets YouTube Music send the Unison session header to /v2/lyrics', async () => {
+		const response = await SELF.fetch('https://example.com/v2/lyrics', {
+			method: 'OPTIONS',
+			headers: {
+				Origin: 'https://music.youtube.com',
+				'Access-Control-Request-Method': 'POST',
+				'Access-Control-Request-Headers': 'x-unison-session',
+			},
+		});
+		expect(response.headers.get('Access-Control-Allow-Origin')).toBe('https://music.youtube.com');
+		expect(response.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain('x-unison-session');
+	});
 });

@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import worker from '../src/index';
 import { Ranking, SHARED_RANKING_MAX_ENTRIES, sharedRanking } from '../src/providers/Ranking';
 import { MAX_REFRESH_BODY_BYTES } from '../src/endpoints/UnisonRefresh';
-import { Unison } from '../src/providers/Unison';
+import { Unison, UNISON_SESSION_HEADER } from '../src/providers/Unison';
 import { RankingEntry, RankingPayload } from '../src/types';
 import { clearCacheTables, postJson, postLyrics, SseEvent, testEnv, UNISON_ORIGIN } from './helpers';
 
@@ -41,11 +41,15 @@ function withoutUserVotes(ranking: RankingPayload): RankingPayload {
     return { ...ranking, entries: ranking.entries.map(({ userVote: _u, ...rest }) => rest) };
 }
 
-const headers = { 'x-blyrics-api-key': 'api-key', 'x-key-id': 'key' };
+const SESSION = 'c2Vzc2lvbi10b2tlbi1mb3ItdGhlLXRlc3Qtc3VpdGU';
+const withSession = { [UNISON_SESSION_HEADER]: SESSION };
+const headers = { 'x-blyrics-api-key': 'api-key', authorization: `Bearer ${SESSION}` };
+/** What an extension that predates sessions gets forwarded: its bare key id. */
+const keyHeaders = { 'x-blyrics-api-key': 'api-key', 'x-key-id': 'key' };
 
-function mockLyrics(path: string, status: number, body?: unknown, delayMs = 0) {
+function mockLyrics(path: string, status: number, body?: unknown, delayMs = 0, expected: Record<string, string> = headers) {
     const scope = fetchMock.get(UNISON_ORIGIN)
-        .intercept({ path, headers })
+        .intercept({ path, headers: expected })
         .reply(status, body === undefined ? '' : JSON.stringify(body));
     if (delayMs) scope.delay(delayMs);
 }
@@ -89,7 +93,7 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
             challenger: { ...challenger, videoId: 'rv1' },
         });
 
-        const events = await postLyrics({ videoId: 'rv1', unison: '1', unisonKeyId: 'key', ranking: '1', explore: 'client' });
+        const events = await postLyrics({ videoId: 'rv1', unison: '1', ranking: '1', explore: 'client' }, withSession);
 
         expect(rankingEvents(events)).toEqual([
             { stage: 'shared', ranking: makeRanking('rv1', 1) },
@@ -123,13 +127,59 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
         expect((await storedRanking('rv8'))?.version).toBe(2);
     });
 
+    it('forwards the session as a bearer instead of the key id', async () => {
+        const personal = makeRanking('rv9', 2, -1);
+        fetchMock.get(UNISON_ORIGIN)
+            .intercept({ path: '/lyrics?v=rv9&ranking=1', headers })
+            .reply(200, (opts) => {
+                expect(new Headers(opts.headers as HeadersInit).has('x-key-id')).toBe(false);
+                return JSON.stringify({ data: { ...primary, videoId: 'rv9' }, ranking: personal });
+            });
+
+        const events = await postLyrics({ videoId: 'rv9', unison: '1', unisonKeyId: 'key', ranking: '1' }, withSession);
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking: personal }]);
+        expect(JSON.parse((await storedRanking('rv9'))!.payload!)).toEqual(withoutUserVotes(personal));
+    });
+
+    it('sends the ranking for a bare key id as shared: Unison gives a key id no votes', async () => {
+        const live = makeRanking('rv10', 2);
+        mockLyrics('/lyrics?v=rv10&ranking=1', 200, { data: { ...primary, videoId: 'rv10' }, ranking: live }, 0, keyHeaders);
+
+        const events = await postLyrics({ videoId: 'rv10', unison: '1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'shared', ranking: live }]);
+    });
+
+    it('ignores a malformed session header and falls back to the key id', async () => {
+        const live = makeRanking('rv11', 2);
+        mockLyrics('/lyrics?v=rv11&ranking=1', 200, { data: null, ranking: live }, 0, keyHeaders);
+
+        const events = await postLyrics(
+            { videoId: 'rv11', unison: '1', unisonKeyId: 'key', ranking: '1' },
+            { [UNISON_SESSION_HEADER]: 'not a token!' },
+        );
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'shared', ranking: live }]);
+    });
+
+    it('sends personal errors when Unison rejects the session, so the extension renews it', async () => {
+        mockLyrics('/lyrics?v=rv12&ranking=1', 401, { success: false, error: 'SESSION_INVALID' });
+
+        const events = await postLyrics({ videoId: 'rv12', unison: '1', ranking: '1' }, withSession);
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'personal', error: true }]);
+        expect(unisonEvents(events)).toEqual([{ stage: 'personal', error: true }]);
+        expect(await storedRanking('rv12')).toBeNull();
+    });
+
     it('keeps ranking and challenger out of the lyric data it sends and caches', async () => {
         mockLyrics('/lyrics?v=rv2&ranking=1', 200, {
             data: { ...primary, videoId: 'rv2', ranking: { nested: true }, challenger: { nested: true } },
             ranking: makeRanking('rv2', 1),
         });
 
-        const events = await postLyrics({ videoId: 'rv2', unison: '1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'rv2', unison: '1', ranking: '1' }, withSession);
 
         expect(unisonEvents(events)).toEqual([{ stage: 'personal', found: true, data: { ...primary, videoId: 'rv2' } }]);
         const { userVote: _u, variant: _v, ...shared } = { ...primary, videoId: 'rv2' };
@@ -140,7 +190,7 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
         const ranking = makeRanking('rv3', 0);
         mockLyrics('/lyrics?v=rv3&ranking=1', 200, { data: null, ranking });
 
-        const events = await postLyrics({ videoId: 'rv3', unison: '1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'rv3', unison: '1', ranking: '1' }, withSession);
 
         expect(unisonEvents(events)).toEqual([{ stage: 'personal', found: false }]);
         expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking }]);
@@ -151,7 +201,7 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
         await seedRanking('rv4', 3);
         mockLyrics('/lyrics?v=rv4&ranking=1', 500, { success: false });
 
-        const events = await postLyrics({ videoId: 'rv4', unison: '1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'rv4', unison: '1', ranking: '1' }, withSession);
 
         expect(rankingEvents(events)).toEqual([
             { stage: 'shared', ranking: makeRanking('rv4', 3) },
@@ -163,7 +213,7 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
     it('sends a personal ranking error when Unison answers without a ranking', async () => {
         mockLyrics('/lyrics?v=rv5&ranking=1', 404);
 
-        const events = await postLyrics({ videoId: 'rv5', unison: '1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'rv5', unison: '1', ranking: '1' }, withSession);
 
         expect(unisonEvents(events)).toEqual([{ stage: 'personal', found: false }]);
         expect(rankingEvents(events)).toEqual([{ stage: 'personal', error: true }]);
@@ -174,7 +224,7 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
         const older = makeRanking('rv6', 4);
         mockLyrics('/lyrics?v=rv6&ranking=1', 200, { data: { ...primary, videoId: 'rv6' }, ranking: older });
 
-        const events = await postLyrics({ videoId: 'rv6', unison: '1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'rv6', unison: '1', ranking: '1' }, withSession);
 
         expect(rankingEvents(events)[1]).toEqual({ stage: 'personal', ranking: older });
         expect((await storedRanking('rv6'))?.version).toBe(5);
@@ -183,7 +233,7 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
     it('never holds back the provider events, and closes the stream once the ranking is sent', async () => {
         mockLyrics('/lyrics?v=rv7&ranking=1', 200, { data: null, ranking: makeRanking('rv7', 1) }, 300);
 
-        const events = await postLyrics({ videoId: 'rv7', unison: '1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'rv7', unison: '1', ranking: '1' }, withSession);
 
         const types = events.map(e => e.type);
         const pipelineEnd = types.findIndex(t => t === 'done' || t === 'error');
@@ -199,7 +249,7 @@ describe('POST /v2/lyrics with ranking=1 and no unison', () => {
         const personal = makeRanking('rr1', 2, -1);
         mockLyrics('/rankings?v=rr1', 200, personal);
 
-        const events = await postLyrics({ videoId: 'rr1', unisonKeyId: 'key', ranking: '1', explore: 'client' });
+        const events = await postLyrics({ videoId: 'rr1', ranking: '1', explore: 'client' }, withSession);
 
         expect(rankingEvents(events)).toEqual([
             { stage: 'shared', ranking: makeRanking('rr1', 1) },
@@ -211,11 +261,11 @@ describe('POST /v2/lyrics with ranking=1 and no unison', () => {
 
     it('sends a personal error when /rankings fails or returns another video', async () => {
         mockLyrics('/rankings?v=rr2', 503);
-        expect(rankingEvents(await postLyrics({ videoId: 'rr2', unisonKeyId: 'key', ranking: '1' })))
+        expect(rankingEvents(await postLyrics({ videoId: 'rr2', ranking: '1' }, withSession)))
             .toEqual([{ stage: 'personal', error: true }]);
 
         mockLyrics('/rankings?v=rr3', 200, makeRanking('someone-else', 1));
-        expect(rankingEvents(await postLyrics({ videoId: 'rr3', unisonKeyId: 'key', ranking: '1' })))
+        expect(rankingEvents(await postLyrics({ videoId: 'rr3', ranking: '1' }, withSession)))
             .toEqual([{ stage: 'personal', error: true }]);
     });
 
@@ -247,7 +297,7 @@ describe('POST /v2/lyrics without ranking=1', () => {
     it('makes the same Unison request and sends the same events as before', async () => {
         await seedRanking('legacy1', 1);
         // A Unison that ignored the flag would still answer with the legacy shape.
-        mockLyrics('/lyrics?v=legacy1', 200, { success: true, data: { ...primary, videoId: 'legacy1' } });
+        mockLyrics('/lyrics?v=legacy1', 200, { success: true, data: { ...primary, videoId: 'legacy1' } }, 0, keyHeaders);
 
         const events = await postLyrics({ videoId: 'legacy1', unison: '1', unisonKeyId: 'key', explore: 'client' });
 
@@ -513,7 +563,7 @@ describe('Ranking shared cache', () => {
         };
         mockLyrics('/rankings?v=f1', 200, personal);
 
-        const events = await postLyrics({ videoId: 'f1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'f1', ranking: '1' }, withSession);
 
         expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking: personal }]);
         const stored = JSON.parse((await storedRanking('f1'))!.payload!) as RankingPayload;
@@ -534,7 +584,7 @@ describe('Ranking shared cache', () => {
         personal.entries = personal.entries.map(e => ({ ...e, mySubmission: true, userReport: 'bad_sync' }));
         mockLyrics('/rankings?v=u1', 200, personal);
 
-        const events = await postLyrics({ videoId: 'u1', unisonKeyId: 'key', ranking: '1' });
+        const events = await postLyrics({ videoId: 'u1', ranking: '1' }, withSession);
 
         expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking: personal }]);
         const stored = JSON.parse((await storedRanking('u1'))!.payload!);
