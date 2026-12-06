@@ -4,7 +4,7 @@ import worker from '../src/index';
 export const UNISON_ORIGIN = 'https://unison.test';
 export const testEnv = { ...env, UNISON_API_URL: UNISON_ORIGIN, UNISON_INVALIDATE_SECRET: 'test-secret', UNISON_API_KEY: 'api-key' } as any;
 
-/** The tables the Unison and ranking caches use, as migrations 0015 and 0017 leave them. */
+/** The tables the Unison and ranking caches use, as migrations 0015 and 0019 leave them. */
 export async function createCacheTables(): Promise<void> {
     await env.DB.batch([
         env.DB.prepare(`CREATE TABLE IF NOT EXISTS unison_cache (
