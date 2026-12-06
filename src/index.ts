@@ -115,6 +115,10 @@ export default {
         ctx.waitUntil(new Spicy(env).purgeExpired().then(deleted => console.log(JSON.stringify({ spicyPurgedRows: deleted }))));
         ctx.waitUntil(new Unison(env).purgeExpired().then(deleted => console.log(JSON.stringify({ unisonPurgedRows: deleted }))));
         ctx.waitUntil(purgeOldPartnerUsage(env));
-        ctx.waitUntil(new Ranking(env).purgeExpired().then(deleted => console.log(JSON.stringify({ rankingPurgedRows: deleted }))));
+        // Caught so a failure (such as ranking_cache missing because the code deployed before its migration) is
+        // logged instead of rejecting unhandled.
+        ctx.waitUntil(new Ranking(env).purgeExpired()
+            .then(deleted => console.log(JSON.stringify({ rankingPurgedRows: deleted })))
+            .catch(e => console.error(JSON.stringify({ rankingPurgeError: e?.message ?? String(e) }))));
     }
 };

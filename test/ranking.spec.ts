@@ -1,4 +1,4 @@
-import { env, createExecutionContext, fetchMock, waitOnExecutionContext } from 'cloudflare:test';
+import { env, createExecutionContext, createScheduledController, fetchMock, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import worker from '../src/index';
 import { Ranking, SHARED_RANKING_MAX_ENTRIES, sharedRanking } from '../src/providers/Ranking';
@@ -565,6 +565,13 @@ describe('Ranking shared cache', () => {
 
         await ranking.saveShared('w1', makeRanking('w1', 1), Date.now() + 1);
         expect((await ranking.getShared('w1'))?.version).toBe(1);
+    });
+
+    it('logs a failed purge in the hourly cron instead of rejecting', async () => {
+        await env.DB.prepare('DROP TABLE ranking_cache').run();
+        const ctx = createExecutionContext();
+        await worker.scheduled!(createScheduledController({ cron: '0 * * * *' }), testEnv, ctx);
+        await expect(waitOnExecutionContext(ctx)).resolves.toBeUndefined();
     });
 
     it('purges expired rows', async () => {
