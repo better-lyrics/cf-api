@@ -171,13 +171,22 @@ export class Unison {
         `).bind(videoId, shared.found ? 1 : 0, shared.found ? JSON.stringify(shared.data) : null, now, version);
     }
 
-    invalidateStatements(videoIds: string[], now: number): D1PreparedStatement[] {
+    /**
+     * Tombstones the given videos. With a version for a video (Unison's counter after the removal), the
+     * tombstone keeps the higher of it and the stored version, so a push built before the removal that
+     * lands after it can't bring the removed lyric back. Without one, the stored version is kept.
+     */
+    invalidateStatements(videoIds: string[], now: number, versions?: ReadonlyMap<string, number>): D1PreparedStatement[] {
         const statement = this.env.DB.prepare(`
-            INSERT INTO unison_cache (video_id, found, payload, fetched_at, invalidated_at)
-            VALUES (?1, NULL, NULL, 0, ?2)
-            ON CONFLICT(video_id) DO UPDATE SET found = NULL, payload = NULL, invalidated_at = ?2
+            INSERT INTO unison_cache (video_id, found, payload, fetched_at, invalidated_at, version)
+            VALUES (?1, NULL, NULL, 0, ?2, COALESCE(?3, 0))
+            ON CONFLICT(video_id) DO UPDATE SET
+                found = NULL,
+                payload = NULL,
+                invalidated_at = ?2,
+                version = MAX(unison_cache.version, excluded.version)
         `);
-        return videoIds.map(videoId => statement.bind(videoId, now));
+        return videoIds.map(videoId => statement.bind(videoId, now, versions?.get(videoId) ?? null));
     }
 
     async invalidate(videoIds: string[]): Promise<void> {

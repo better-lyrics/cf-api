@@ -129,7 +129,10 @@ Unison keeps the shared Unison lyric and crowd ranking copies in D1 current with
 each with its own secret:
 
 * `POST /unison/invalidate` drops the copies for `videoIds`. It takes
-  `Authorization: Bearer <UNISON_INVALIDATE_SECRET>`.
+  `Authorization: Bearer <UNISON_INVALIDATE_SECRET>` and the body
+  `{ "videoIds": [...], "versions": { "<videoId>": <version> } }`. `versions` is optional. When a
+  video has one (Unison's counter after a removal), the dropped copy keeps the higher of it and the
+  stored version, so a refresh push built before the removal can't bring the removed lyric back.
 * `POST /unison/refresh` writes recomputed copies, so it changes the lyrics every listener is
   served. It takes `Authorization: Bearer <UNISON_REFRESH_SECRET>` and never the invalidate secret.
   `UNISON_REFRESH_SECRET` may hold several comma-separated secrets, so a new one can be added

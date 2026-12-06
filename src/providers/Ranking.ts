@@ -129,14 +129,20 @@ export class Ranking {
 
     /**
      * Tombstones the given videos in one statement (an invalidation can carry hundreds of ids). The stored
-     * version is kept, so an older push still can't land.
+     * version is kept, or raised to the video's entry in `versions` when that is higher, so a push built
+     * before the removal can't land after it.
      */
-    invalidateStatement(videoIds: string[], now: number): D1PreparedStatement {
+    invalidateStatement(videoIds: string[], now: number, versions?: ReadonlyMap<string, number>): D1PreparedStatement {
+        const rows = videoIds.map(videoId => [videoId, versions?.get(videoId) ?? null]);
         return this.env.DB.prepare(`
             INSERT INTO ranking_cache (video_id, version, payload, fetched_at, invalidated_at)
-            SELECT value, 0, NULL, 0, ?2 FROM json_each(?1) WHERE true
-            ON CONFLICT(video_id) DO UPDATE SET payload = NULL, invalidated_at = ?2
-        `).bind(JSON.stringify(videoIds), now);
+            SELECT json_extract(value, '$[0]'), COALESCE(json_extract(value, '$[1]'), 0), NULL, 0, ?2
+            FROM json_each(?1) WHERE true
+            ON CONFLICT(video_id) DO UPDATE SET
+                payload = NULL,
+                invalidated_at = ?2,
+                version = MAX(ranking_cache.version, excluded.version)
+        `).bind(JSON.stringify(rows), now);
     }
 
     async purgeExpired(): Promise<number> {
