@@ -8,6 +8,48 @@ import { matchesAnySecret } from "../auth";
 
 const MAX_ITEMS = 100;
 
+/**
+ * The largest push body accepted. Unison keeps its pushes near 1 MB; parsing and writing much more can
+ * overrun the Worker's CPU limit (`cpu_ms` in wrangler.toml), which would fail the push without a clear error.
+ */
+export const MAX_REFRESH_BODY_BYTES = 1.5 * 1024 * 1024;
+
+/** Reads the body as text, or returns null as soon as it is known to be over `limit` bytes. */
+async function readBodyWithin(request: Request, limit: number): Promise<string | null> {
+    if (Number(request.headers.get("Content-Length")) > limit) return null;
+    if (!request.body) return "";
+
+    const reader = request.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > limit) {
+            await reader.cancel();
+            return null;
+        }
+        chunks.push(value);
+    }
+
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
+    }
+    return new TextDecoder().decode(bytes);
+}
+
+function parseJson(text: string): unknown {
+    try {
+        return JSON.parse(text);
+    } catch {
+        return null;
+    }
+}
+
 interface RefreshItem {
     videoId: string;
     version: number;
@@ -71,6 +113,7 @@ export class UnisonRefresh extends OpenAPIRoute {
             },
             "400": { description: "Invalid body" },
             "403": { description: "Unauthorized" },
+            "413": { description: `Body over ${MAX_REFRESH_BODY_BYTES} bytes` },
         },
     };
 
@@ -83,7 +126,14 @@ export class UnisonRefresh extends OpenAPIRoute {
             return c.json({ ok: false, error: "Unauthorized" }, 403);
         }
 
-        const body = await c.req.json().catch(() => null) as { items?: unknown } | null;
+        // Checked before parsing, so an oversized push is a clear 413 rather than a CPU-limit kill.
+        const text = await readBodyWithin(c.req.raw, MAX_REFRESH_BODY_BYTES);
+        if (text === null) {
+            observe({ unisonRefreshTooLarge: true });
+            return c.json({ ok: false, error: `body must be at most ${MAX_REFRESH_BODY_BYTES} bytes` }, 413);
+        }
+
+        const body = parseJson(text) as { items?: unknown } | null;
         if (!body || !Array.isArray(body.items) || body.items.length === 0 || body.items.length > MAX_ITEMS) {
             return c.json({ ok: false, error: `items must be an array of 1 to ${MAX_ITEMS} entries` }, 400);
         }

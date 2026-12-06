@@ -2,6 +2,7 @@ import { env, createExecutionContext, fetchMock, waitOnExecutionContext } from '
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import worker from '../src/index';
 import { Ranking, SHARED_RANKING_MAX_ENTRIES, sharedRanking } from '../src/providers/Ranking';
+import { MAX_REFRESH_BODY_BYTES } from '../src/endpoints/UnisonRefresh';
 import { Unison } from '../src/providers/Unison';
 import { RankingEntry, RankingPayload } from '../src/types';
 import { clearCacheTables, postJson, postLyrics, SseEvent, testEnv, UNISON_ORIGIN } from './helpers';
@@ -279,6 +280,42 @@ describe('POST /unison/refresh', () => {
             expect(response.status).toBe(400);
             expect(await response.json()).toMatchObject({ ok: false });
         }
+    });
+
+    it('answers 413 to a body over the size limit, with or without Content-Length, and writes nothing', async () => {
+        const big = JSON.stringify({ items: [item('big', 1, { pad: 'x'.repeat(MAX_REFRESH_BODY_BYTES) })] });
+        const send = async (body: BodyInit) => {
+            const ctx = createExecutionContext();
+            const response = await worker.fetch(
+                new Request('http://localhost/unison/refresh', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer refresh-secret' },
+                    body,
+                }),
+                testEnv,
+                ctx,
+            );
+            await waitOnExecutionContext(ctx);
+            return response;
+        };
+
+        const declared = await send(big);
+        expect(declared.status).toBe(413);
+        expect(await declared.json()).toMatchObject({ ok: false });
+
+        const bytes = new TextEncoder().encode(big);
+        const streamed = await send(new ReadableStream({
+            start(controller) {
+                for (let i = 0; i < bytes.length; i += 64 * 1024) controller.enqueue(bytes.slice(i, i + 64 * 1024));
+                controller.close();
+            },
+        }));
+        expect(streamed.status).toBe(413);
+        expect(await storedRanking('big')).toBeNull();
+
+        // A body within the limit is parsed as usual.
+        const fits = JSON.stringify({ items: [item('fits', 1)] });
+        expect((await send(fits)).status).toBe(200);
     });
 
     it('writes both caches without personal fields', async () => {

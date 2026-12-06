@@ -135,6 +135,8 @@ each with its own secret:
   `UNISON_REFRESH_SECRET` may hold several comma-separated secrets, so a new one can be added
   before the old one is removed. Without it, every push is rejected with `403` and Unison falls
   back to invalidation.
+  Bodies over 1.5 MB (`MAX_REFRESH_BODY_BYTES`) are rejected with `413` before they are parsed, so
+  a push too large for the Worker's CPU limit fails visibly. Unison keeps its pushes near 1 MB.
 
 Set them with `npx wrangler secret put UNISON_INVALIDATE_SECRET` and
 `npx wrangler secret put UNISON_REFRESH_SECRET`. Unison sends the refresh secret as
