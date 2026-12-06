@@ -400,6 +400,49 @@ describe('POST /unison/refresh', () => {
         expect(await new Unison(testEnv).getShared('eq2')).toBeNull();
     });
 
+    it('keeps a versioned invalidation from being undone by a push built before the removal', async () => {
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer refresh-secret', body).then(r => r.json());
+        const invalidate = (body: unknown) => postJson('/unison/invalidate', 'Bearer test-secret', body);
+        await refresh({ items: [item('vt1', 3)] });
+
+        // Unison removes the lyric and bumps the version to 5. A push it built at 4, before the removal, lands late.
+        expect((await invalidate({ videoIds: ['vt1'], versions: { vt1: 5 } })).status).toBe(200);
+        expect(await storedRanking('vt1')).toEqual({ version: 5, payload: null });
+        expect((await storedUnison('vt1'))?.version).toBe(5);
+
+        expect(await refresh({ items: [item('vt1', 4)] })).toEqual({ ok: true, written: 0 });
+        expect(await refresh({ items: [item('vt1', 5)] })).toEqual({ ok: true, written: 0 });
+        expect(await new Ranking(testEnv).getShared('vt1')).toBeNull();
+        expect(await new Unison(testEnv).getShared('vt1')).toBeNull();
+
+        // The push that follows the removal is newer, and lands.
+        expect(await refresh({ items: [item('vt1', 6, { unison: { found: false } })] })).toEqual({ ok: true, written: 1 });
+        expect(await new Unison(testEnv).getShared('vt1')).toEqual({ found: false });
+        expect((await new Ranking(testEnv).getShared('vt1'))?.version).toBe(6);
+    });
+
+    it('keeps the higher version when the invalidation carries an older one, and tombstones unknown videos at it', async () => {
+        const invalidate = (body: unknown) => postJson('/unison/invalidate', 'Bearer test-secret', body);
+        await postJson('/unison/refresh', 'Bearer refresh-secret', { items: [item('vt2', 8)] });
+
+        expect((await invalidate({ videoIds: ['vt2', 'vt3', 'vt4'], versions: { vt2: 2, vt3: 7 } })).status).toBe(200);
+        expect(await storedRanking('vt2')).toEqual({ version: 8, payload: null });
+        expect((await storedUnison('vt2'))?.version).toBe(8);
+        expect(await storedRanking('vt3')).toEqual({ version: 7, payload: null });
+        expect((await storedUnison('vt3'))?.version).toBe(7);
+        expect(await storedRanking('vt4')).toEqual({ version: 0, payload: null });
+    });
+
+    it('rejects a malformed versions map without tombstoning anything', async () => {
+        await postJson('/unison/refresh', 'Bearer refresh-secret', { items: [item('vt5', 1)] });
+        for (const versions of [null, [], 'x', { vt5: -1 }, { vt5: 1.5 }, { vt5: '2' }, { vt5: Number.MAX_SAFE_INTEGER + 1 }, { other: 2 }, { vt5: 2, other: 2 }]) {
+            const response = await postJson('/unison/invalidate', 'Bearer test-secret', { videoIds: ['vt5'], versions });
+            expect(response.status).toBe(400);
+        }
+        expect((await new Ranking(testEnv).getShared('vt5'))?.version).toBe(1);
+        expect((await new Unison(testEnv).getShared('vt5'))?.found).toBe(true);
+    });
+
     it('replaces an invalidation tombstone with a newer push', async () => {
         const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer refresh-secret', body);
         await refresh({ items: [item('t1', 1)] });
