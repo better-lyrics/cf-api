@@ -107,7 +107,8 @@ export class Spicy {
         if (identical) {
             addAwait(this.cacheService.touchSpicyLyrics('youtube_music', videoId));
         } else {
-            addAwait(invalidateAfterSave(this.env, videoId, !!cachedData, this.cacheService.saveSpicyLyrics('youtube_music', videoId, data)));
+            // Partners may not keep the replaced lyrics past 30 days from our earlier fetch, so this must reach them.
+            addAwait(invalidateAfterSave(this.env, videoId, !!cachedData, this.cacheService.saveSpicyLyrics('youtube_music', videoId, data), { untilDelivered: true }));
         }
         addAwait(invalidateIfNegativeCleared(this.env, videoId, this.env.DB.prepare("DELETE FROM negative_mappings WHERE source_platform = ?1 AND source_track_id = ?2")
             .bind(SOURCE_PLATFORM, videoId).run()));

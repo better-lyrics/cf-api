@@ -172,7 +172,7 @@ export class LyricsV2 extends OpenAPIRoute {
                         await sendEvent({ type: 'provider', data: { provider: 'binimum', results: { lyrics: result.binimumLyrics, timingType: result.binimumTimingType ?? null } }});
                     }
                     if (result.spicyLyrics) {
-                        await sendEvent({ type: 'provider', data: { provider: 'spicy', results: { lyrics: result.spicyLyrics, timingType: result.spicyTimingType ?? null, attribution: result.spicyAttribution ?? null } }});
+                        await sendEvent({ type: 'provider', data: { provider: 'spicy', results: { lyrics: result.spicyLyrics, timingType: result.spicyTimingType ?? null, attribution: result.spicyAttribution ?? null, fetchedAt: result.spicyFetchedAt ?? null } }});
                     }
 
                     await sendEvent({ type: 'done', data: {} });

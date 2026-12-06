@@ -20,7 +20,7 @@ const USAGE_SAMPLE = 10;
 // Changed videos wait at least this long before a callback, so a partner's own cache write for the
 // request that triggered the change has settled before it is invalidated.
 const CALLBACK_SETTLE_SECONDS = 60;
-// Callbacks that keep failing are dropped after this long.
+// Callbacks that keep failing are dropped after this long, unless they were queued untilDelivered.
 const CALLBACK_MAX_AGE_SECONDS = 24 * 60 * 60;
 // Matches the batch size partners are asked to accept, and D1's 100 bound parameters per statement.
 const CALLBACK_BATCH_SIZE = 100;
@@ -148,17 +148,26 @@ function hasCallbacks(env: Env): boolean {
     return getPartners(env).some(partner => partner.callbackUrl);
 }
 
+export interface InvalidationOptions {
+    // Keep retrying the callback until every partner accepts it, instead of dropping it after a day.
+    // Used for Spicy lyrics, which partners may not keep past 30 days from when we fetched them.
+    untilDelivered?: boolean;
+}
+
 /**
  * Queues videos whose lyrics changed (or were removed) so partners are told to drop them from their
  * caches. Repeated changes to the same video before the next send collapse into one callback.
  */
-export async function queuePartnerInvalidation(env: Env, videoIds: string[]): Promise<void> {
+export async function queuePartnerInvalidation(env: Env, videoIds: string[], options: InvalidationOptions = {}): Promise<void> {
     if (videoIds.length === 0 || !hasCallbacks(env)) return;
     const now = Math.floor(Date.now() / 1000);
     try {
-        await env.DB.batch([...new Set(videoIds)].map(videoId => env.DB.prepare(
-            'INSERT INTO partner_invalidations (video_id, queued_at) VALUES (?1, ?2) ON CONFLICT(video_id) DO NOTHING'
-        ).bind(videoId, now)));
+        // A video already queued keeps its place; it is only upgraded to untilDelivered, never downgraded.
+        await env.DB.batch([...new Set(videoIds)].map(videoId => env.DB.prepare(`
+            INSERT INTO partner_invalidations (video_id, queued_at, until_delivered) VALUES (?1, ?2, ?3)
+            ON CONFLICT(video_id) DO UPDATE SET until_delivered = 1
+            WHERE excluded.until_delivered = 1 AND partner_invalidations.until_delivered = 0
+        `).bind(videoId, now, options.untilDelivered ? 1 : 0)));
     } catch (e: any) {
         console.error('Failed to queue partner invalidations:', e?.message ?? e);
     }
@@ -169,9 +178,9 @@ export async function queuePartnerInvalidation(env: Env, videoIds: string[]): Pr
  * queued for partner callbacks once the save has landed, so a partner refetching it gets the new copy.
  * A first save needs no callback: the request that triggered it already returned those lyrics.
  */
-export function invalidateAfterSave(env: Env, videoId: string, replacedEarlierLyrics: boolean, save: Promise<boolean>): Promise<unknown> {
+export function invalidateAfterSave(env: Env, videoId: string, replacedEarlierLyrics: boolean, save: Promise<boolean>, options: InvalidationOptions = {}): Promise<unknown> {
     if (!replacedEarlierLyrics) return save;
-    return save.then(saved => saved ? queuePartnerInvalidation(env, [videoId]) : undefined);
+    return save.then(saved => saved ? queuePartnerInvalidation(env, [videoId], options) : undefined);
 }
 
 /**
@@ -211,7 +220,8 @@ export interface InvalidationRun {
 
 /**
  * Sends queued invalidations to every partner with a callback, in batches. A batch is removed from the
- * queue once every partner accepted it; otherwise it is retried on the next run until it is a day old.
+ * queue once every partner accepted it; otherwise it is retried on the next run until it is a day old,
+ * or for as long as it takes if it was queued untilDelivered.
  */
 export async function sendQueuedInvalidations(env: Env, fetcher: typeof fetch = fetch): Promise<InvalidationRun> {
     const run: InvalidationRun = { sent: 0, retrying: 0, dropped: 0 };
@@ -224,8 +234,8 @@ export async function sendQueuedInvalidations(env: Env, fetcher: typeof fetch = 
     }
 
     const { results } = await env.DB.prepare(
-        'SELECT video_id, queued_at FROM partner_invalidations WHERE queued_at <= ?1 ORDER BY queued_at LIMIT ?2'
-    ).bind(now - CALLBACK_SETTLE_SECONDS, CALLBACK_ROWS_PER_RUN).all<{ video_id: string, queued_at: number }>();
+        'SELECT video_id, queued_at, until_delivered FROM partner_invalidations WHERE queued_at <= ?1 ORDER BY queued_at LIMIT ?2'
+    ).bind(now - CALLBACK_SETTLE_SECONDS, CALLBACK_ROWS_PER_RUN).all<{ video_id: string, queued_at: number, until_delivered: number }>();
 
     for (let i = 0; i < results.length; i += CALLBACK_BATCH_SIZE) {
         const batch = results.slice(i, i + CALLBACK_BATCH_SIZE);
@@ -234,7 +244,7 @@ export async function sendQueuedInvalidations(env: Env, fetcher: typeof fetch = 
 
         const done = delivered.every(Boolean)
             ? batch
-            : batch.filter(row => now - row.queued_at > CALLBACK_MAX_AGE_SECONDS);
+            : batch.filter(row => !row.until_delivered && now - row.queued_at > CALLBACK_MAX_AGE_SECONDS);
         if (delivered.every(Boolean)) {
             run.sent += batch.length;
         } else {

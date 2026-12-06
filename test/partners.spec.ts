@@ -32,7 +32,7 @@ beforeAll(async () => {
         PRIMARY KEY (partner_id, day)
     ) WITHOUT ROWID`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS partner_invalidations (
-        video_id TEXT PRIMARY KEY, queued_at INTEGER NOT NULL
+        video_id TEXT PRIMARY KEY, queued_at INTEGER NOT NULL, until_delivered INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID`).run();
 });
 
@@ -41,9 +41,9 @@ beforeEach(async () => {
     await env.DB.prepare('DELETE FROM partner_invalidations').run();
 });
 
-async function queued(): Promise<{ video_id: string, queued_at: number }[]> {
-    const { results } = await env.DB.prepare('SELECT video_id, queued_at FROM partner_invalidations ORDER BY video_id')
-        .all<{ video_id: string, queued_at: number }>();
+async function queued(): Promise<{ video_id: string, queued_at: number, until_delivered: number }[]> {
+    const { results } = await env.DB.prepare('SELECT video_id, queued_at, until_delivered FROM partner_invalidations ORDER BY video_id')
+        .all<{ video_id: string, queued_at: number, until_delivered: number }>();
     return results;
 }
 
@@ -237,5 +237,29 @@ describe('partner invalidation callbacks', () => {
         await ageQueue(2 * 86400);
         expect(await sendQueuedInvalidations(testEnv, failing.fetcher)).toEqual({ sent: 0, retrying: 0, dropped: 1 });
         expect(await queued()).toEqual([]);
+    });
+
+    it('keeps retrying videos queued untilDelivered past a day, until partners accept them', async () => {
+        await queuePartnerInvalidation(testEnv, ['spicy'], { untilDelivered: true });
+        await queuePartnerInvalidation(testEnv, ['other']);
+        await ageQueue(2 * 86400);
+
+        expect(await sendQueuedInvalidations(testEnv, recorder(502).fetcher)).toEqual({ sent: 0, retrying: 1, dropped: 1 });
+        expect((await queued()).map(row => row.video_id)).toEqual(['spicy']);
+
+        expect(await sendQueuedInvalidations(testEnv, recorder().fetcher)).toEqual({ sent: 1, retrying: 0, dropped: 0 });
+        expect(await queued()).toEqual([]);
+    });
+
+    it('upgrades a queued video to untilDelivered but never downgrades it', async () => {
+        await queuePartnerInvalidation(testEnv, ['up']);
+        await queuePartnerInvalidation(testEnv, ['down'], { untilDelivered: true });
+        await ageQueue(30);
+        const before = await queued();
+
+        await queuePartnerInvalidation(testEnv, ['up'], { untilDelivered: true });
+        await invalidateAfterSave(testEnv, 'down', true, Promise.resolve(true));
+
+        expect(await queued()).toEqual(before.map(row => ({ ...row, until_delivered: 1 })));
     });
 });
