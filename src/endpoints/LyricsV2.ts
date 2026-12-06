@@ -11,7 +11,6 @@ import {
     normalizeUnisonSession,
     Unison,
     UnisonCaller,
-    UNISON_SESSION_HEADER,
 } from "../providers/Unison";
 import { Ranking, RankingLiveRequest } from "../providers/Ranking";
 
@@ -28,9 +27,6 @@ export class LyricsV2 extends OpenAPIRoute {
             },
         ],
         request: {
-            headers: z.object({
-                [UNISON_SESSION_HEADER]: z.string().optional().describe("Caller's Unison session token (from Unison's POST /auth/session). Forwarded to Unison as a bearer, so the personal lookup and ranking include their votes"),
-            }),
             body: {
                 content: {
                     "application/x-www-form-urlencoded": {
@@ -43,7 +39,8 @@ export class LyricsV2 extends OpenAPIRoute {
                             alwaysFetchMetadata: z.string().optional(),
                             isrc: z.string().optional().describe("ISRC code (for Binimum provider)"),
                             unison: z.string().optional().describe("Set to 1 to stream Unison lyrics as `unison` provider events"),
-                            unisonKeyId: z.string().optional().describe(`Caller's Unison key id. Used only without the ${UNISON_SESSION_HEADER} header: Unison then serves the caller's own lyric and exploration arm, but not their votes`),
+                            unisonSession: z.string().optional().describe("Caller's Unison session token (from Unison's POST /auth/session). Forwarded to Unison as a bearer, so the personal lookup and ranking include their votes. In the body rather than a header so the request stays a simple CORS request"),
+                            unisonKeyId: z.string().optional().describe("Caller's Unison key id. Used only without unisonSession: Unison then serves the caller's own lyric and exploration arm, but not their votes"),
                             ranking: z.string().optional().describe("Set to 1 to stream the crowd ranking as `ranking` events (shared, then personal)"),
                             explore: z.string().optional().describe("Set to `client` (with ranking=1) so Unison returns a cold challenger instead of exploring server-side"),
                             token: z.string().optional().describe(`JWT token. Required unless the request carries a partner key in the ${PARTNER_KEY_HEADER} header`),
@@ -136,7 +133,7 @@ export class LyricsV2 extends OpenAPIRoute {
         // The token is never logged, and nothing it unlocks reaches a cache: Unison's answer only feeds
         // events, and the shared copies strip per-user fields.
         const caller: UnisonCaller = {
-            session: normalizeUnisonSession(request.headers.get(UNISON_SESSION_HEADER)),
+            session: normalizeUnisonSession(form.unisonSession),
             keyId: normalizeUnisonKeyId(form.unisonKeyId),
         };
         const wantsRanking = form.ranking === '1' && validVideoId !== null;

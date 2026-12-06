@@ -8,8 +8,6 @@ export const SHARED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 // Unison's tokens are 43 base64url characters (32 random bytes); the bounds leave room for a longer one.
 const SESSION_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
-/** Request header carrying the caller's Unison session token, forwarded to Unison as a bearer. */
-export const UNISON_SESSION_HEADER = 'x-unison-session';
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The `data` object Unison returns from `GET /lyrics?v=`. Only the fields we inspect are typed. */
