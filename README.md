@@ -123,6 +123,28 @@ Partners are configured in the `PARTNERS` secret, a JSON array:
 together. Generate keys and secrets with `openssl rand -base64 32` and set the secret with
 `npx wrangler secret put PARTNERS`.
 
+### Unison cache pushes
+
+Unison keeps the shared Unison lyric and crowd ranking copies in D1 current with two endpoints,
+each with its own secret:
+
+* `POST /unison/invalidate` drops the copies for `videoIds`. It takes
+  `Authorization: Bearer <UNISON_INVALIDATE_SECRET>` and the body
+  `{ "videoIds": [...], "versions": { "<videoId>": <version> } }`. `versions` is optional. When a
+  video has one (Unison's counter after a removal), the dropped copy keeps the higher of it and the
+  stored version, so a refresh push built before the removal can't bring the removed lyric back.
+* `POST /unison/refresh` writes recomputed copies, so it changes the lyrics every listener is
+  served. It takes `Authorization: Bearer <UNISON_REFRESH_SECRET>` and never the invalidate secret.
+  `UNISON_REFRESH_SECRET` may hold several comma-separated secrets, so a new one can be added
+  before the old one is removed. Without it, every push is rejected with `403` and Unison falls
+  back to invalidation.
+  Bodies over 1.5 MB (`MAX_REFRESH_BODY_BYTES`) are rejected with `413` before they are parsed, so
+  a push too large for the Worker's CPU limit fails visibly. Unison keeps its pushes near 1 MB.
+
+Set them with `npx wrangler secret put UNISON_INVALIDATE_SECRET` and
+`npx wrangler secret put UNISON_REFRESH_SECRET`. Unison sends the refresh secret as
+`BLYRICS_API_REFRESH_SECRET`.
+
 ### Lyrics
 
 * **URL**: `/lyrics` (relative to your worker's deployed URL)

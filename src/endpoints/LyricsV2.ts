@@ -5,7 +5,14 @@ import { AppContext, StreamingEvent } from "../types";
 import { observe } from "../observability";
 import { verifyJwt, jwtFailureMessage } from "../auth";
 import { checkPartnerLimits, findPartner, Partner, PARTNER_KEY_HEADER } from "../partners";
-import { isValidVideoId, normalizeUnisonKeyId, Unison } from "../providers/Unison";
+import {
+    isValidVideoId,
+    normalizeUnisonKeyId,
+    normalizeUnisonSession,
+    Unison,
+    UnisonCaller,
+} from "../providers/Unison";
+import { Ranking, RankingLiveRequest } from "../providers/Ranking";
 
 export class LyricsV2 extends OpenAPIRoute {
     schema: OpenAPIRouteSchema = {
@@ -32,7 +39,10 @@ export class LyricsV2 extends OpenAPIRoute {
                             alwaysFetchMetadata: z.string().optional(),
                             isrc: z.string().optional().describe("ISRC code (for Binimum provider)"),
                             unison: z.string().optional().describe("Set to 1 to stream Unison lyrics as `unison` provider events"),
-                            unisonKeyId: z.string().optional().describe("Caller's Unison key id, forwarded so the personal lookup can include their vote and variants"),
+                            unisonSession: z.string().optional().describe("Caller's Unison session token (from Unison's POST /auth/session). Forwarded to Unison as a bearer, so the personal lookup and ranking include their votes. In the body rather than a header so the request stays a simple CORS request"),
+                            unisonKeyId: z.string().optional().describe("Caller's Unison key id. Used only without unisonSession: Unison then serves the caller's own lyric and exploration arm, but not their votes"),
+                            ranking: z.string().optional().describe("Set to 1 to stream the crowd ranking as `ranking` events (shared, then personal)"),
+                            explore: z.string().optional().describe("Set to `client` (with ranking=1) so Unison returns a cold challenger instead of exploring server-side"),
                             token: z.string().optional().describe(`JWT token. Required unless the request carries a partner key in the ${PARTNER_KEY_HEADER} header`),
                         })
                     }
@@ -117,18 +127,50 @@ export class LyricsV2 extends OpenAPIRoute {
 
         // Unison is personalized, so it runs beside the provider pipeline and never enters the cached result.
         // Its events may follow `done` (which marks the providers as finished); the stream closes once both are through.
+        // The ranking works the same way, and rides on the Unison lookup when there is one, so it costs no extra call.
         const videoId = params.get('videoId');
-        const unisonTask = form.unison === '1' && isValidVideoId(videoId)
-            ? new Unison(env).stream(
-                videoId,
-                normalizeUnisonKeyId(form.unisonKeyId),
+        const validVideoId = isValidVideoId(videoId) ? videoId : null;
+        // The token is never logged, and nothing it unlocks reaches a cache: Unison's answer only feeds
+        // events, and the shared copies strip per-user fields.
+        const caller: UnisonCaller = {
+            session: normalizeUnisonSession(form.unisonSession),
+            keyId: normalizeUnisonKeyId(form.unisonKeyId),
+        };
+        const wantsRanking = form.ranking === '1' && validVideoId !== null;
+
+        let unisonTask: Promise<void> = Promise.resolve();
+        let rankingLive: RankingLiveRequest | null = null;
+        if (form.unison === '1' && validVideoId) {
+            const unison = new Unison(env);
+            const live = unison.startLive(validVideoId, caller, wantsRanking
+                ? { ranking: true, exploreClient: form.explore === 'client' }
+                : {});
+            if (wantsRanking) rankingLive = Ranking.fromUnisonLive(validVideoId, live, caller);
+            unisonTask = unison.stream(
+                validVideoId,
+                caller,
                 results => sendEvent({ type: 'provider', data: { provider: 'unison', results } }),
                 promise => c.executionCtx.waitUntil(promise),
+                live,
             ).catch(e => {
                 console.error("Unison stream error:", e);
                 observe({ unisonStreamError: e?.message ?? String(e) });
-            })
-            : Promise.resolve();
+            });
+        }
+
+        let rankingTask: Promise<void> = Promise.resolve();
+        if (wantsRanking && validVideoId) {
+            const ranking = new Ranking(env);
+            rankingTask = ranking.stream(
+                validVideoId,
+                rankingLive ?? ranking.startLive(validVideoId, caller),
+                data => sendEvent({ type: 'ranking', data }),
+                promise => c.executionCtx.waitUntil(promise),
+            ).catch(e => {
+                console.error("Ranking stream error:", e);
+                observe({ rankingStreamError: e?.message ?? String(e) });
+            });
+        }
 
         const cacheUrl = new URL(request.url);
         cacheUrl.search = params.toString();
@@ -181,6 +223,7 @@ export class LyricsV2 extends OpenAPIRoute {
                     console.error("Error streaming cached response:", e);
                 } finally {
                     await unisonTask;
+                    await rankingTask;
                     await writePromise;
                     await writer.close();
                 }
@@ -220,6 +263,7 @@ export class LyricsV2 extends OpenAPIRoute {
                 await sendEvent({ type: 'error', data: { message: e.message || "Internal Error" } });
             } finally {
                 await unisonTask;
+                await rankingTask;
                 await writePromise;
                 await writer.close();
             }
