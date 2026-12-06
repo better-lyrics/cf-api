@@ -10,7 +10,7 @@ import { UnisonInvalidate } from "./endpoints/UnisonInvalidate";
 import { UnisonRefresh } from "./endpoints/UnisonRefresh";
 import { flushObservability, runWithObservability } from "./observability";
 import { Spicy } from "./providers/Spicy";
-import { Unison } from "./providers/Unison";
+import { Unison, UNISON_SESSION_HEADER } from "./providers/Unison";
 import { PARTNER_KEY_HEADER, purgeOldPartnerUsage, sendQueuedInvalidations } from "./partners";
 import { Ranking } from "./providers/Ranking";
 import { Env } from "./types";
@@ -22,7 +22,7 @@ app.use('*', (c, next) => {
     return cors({
         origin: allowedOrigins,
         allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-        allowHeaders: ['Authorization', 'Content-Type', 'x-admin-key', 'turnstile-token'],
+        allowHeaders: ['Authorization', 'Content-Type', 'x-admin-key', 'turnstile-token', UNISON_SESSION_HEADER],
         exposeHeaders: ['Content-Length'],
         maxAge: 86400,
         credentials: true,

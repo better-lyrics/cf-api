@@ -15,7 +15,7 @@ function mockUnison(videoId: string, status: number, body?: unknown) {
 async function runStream(videoId: string, keyId: string | null = 'key') {
     const events: UnisonEventResults[] = [];
     const pending: Promise<unknown>[] = [];
-    await new Unison(testEnv).stream(videoId, keyId, async results => { events.push(results); }, p => pending.push(p));
+    await new Unison(testEnv).stream(videoId, { session: null, keyId }, async results => { events.push(results); }, p => pending.push(p));
     await Promise.all(pending);
     return events;
 }

@@ -6,6 +6,10 @@ export const UNISON_TIMEOUT_MS = 4000;
 // Invalidation and refresh pushes from Unison keep entries fresh; the TTL only bounds how long a missed one can linger.
 export const SHARED_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const KEY_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+// Unison's tokens are 43 base64url characters (32 random bytes); the bounds leave room for a longer one.
+const SESSION_PATTERN = /^[A-Za-z0-9_-]{16,256}$/;
+/** Request header carrying the caller's Unison session token, forwarded to Unison as a bearer. */
+export const UNISON_SESSION_HEADER = 'x-unison-session';
 const VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** The `data` object Unison returns from `GET /lyrics?v=`. Only the fields we inspect are typed. */
@@ -54,8 +58,22 @@ interface SharedEntry {
     version: number;
 }
 
+/**
+ * Who a live Unison lookup is made for. A session (from Unison's `POST /auth/session`) proves the key, so
+ * Unison answers with the caller's votes. A bare key id is public: Unison still uses it for the caller's own
+ * lyric and the exploration bucket, but never returns its votes for it.
+ */
+export interface UnisonCaller {
+    session: string | null;
+    keyId: string | null;
+}
+
 export function normalizeUnisonKeyId(value: unknown): string | null {
     return typeof value === "string" && KEY_ID_PATTERN.test(value) ? value : null;
+}
+
+export function normalizeUnisonSession(value: unknown): string | null {
+    return typeof value === "string" && SESSION_PATTERN.test(value) ? value : null;
 }
 
 export function isValidVideoId(value: unknown): value is string {
@@ -66,9 +84,11 @@ export function unisonBaseUrl(env: Env): string {
     return (env.UNISON_API_URL || DEFAULT_UNISON_API_URL).replace(/\/$/, "");
 }
 
-export function unisonHeaders(env: Env, keyId: string | null): Record<string, string> {
+/** The session goes as a bearer and stands in for the key id, which Unison reads from it. */
+export function unisonHeaders(env: Env, caller: UnisonCaller): Record<string, string> {
     const headers: Record<string, string> = {};
-    if (keyId) headers["x-key-id"] = keyId;
+    if (caller.session) headers.authorization = `Bearer ${caller.session}`;
+    else if (caller.keyId) headers["x-key-id"] = caller.keyId;
     if (env.UNISON_API_KEY) headers["x-blyrics-api-key"] = env.UNISON_API_KEY;
     return headers;
 }
@@ -203,15 +223,15 @@ export class Unison {
     }
 
     /** Starts the live lookup. The result never rejects; failures come back as `{ error }`. */
-    startLive(videoId: string, keyId: string | null, options: UnisonLiveOptions = {}): UnisonLiveRequest {
+    startLive(videoId: string, caller: UnisonCaller, options: UnisonLiveOptions = {}): UnisonLiveRequest {
         const startedAt = Date.now();
-        const result = this.fetchLive(videoId, keyId, options).catch(error => ({
+        const result = this.fetchLive(videoId, caller, options).catch(error => ({
             error: error instanceof Error ? error : new Error(String(error)),
         }));
         return { startedAt, result };
     }
 
-    private async fetchLive(videoId: string, keyId: string | null, options: UnisonLiveOptions): Promise<UnisonLiveResult> {
+    private async fetchLive(videoId: string, caller: UnisonCaller, options: UnisonLiveOptions): Promise<UnisonLiveResult> {
         const url = new URL(`${unisonBaseUrl(this.env)}/lyrics`);
         url.searchParams.set("v", videoId);
         if (options.ranking) {
@@ -220,7 +240,7 @@ export class Unison {
         }
 
         const response = await fetch(url.toString(), {
-            headers: unisonHeaders(this.env, keyId),
+            headers: unisonHeaders(this.env, caller),
             signal: AbortSignal.timeout(UNISON_TIMEOUT_MS),
         });
         observe({ unisonFetch: { responseStatus: response.status } });
@@ -250,17 +270,17 @@ export class Unison {
 
     /**
      * Emits up to two events: `shared` from our cache (only when it holds a lyric), then `personal` from
-     * a live Unison lookup with the caller's key. `personal` omits `lyrics` when they match what `shared`
+     * a live Unison lookup made for the caller. `personal` omits `lyrics` when they match what `shared`
      * sent, and carries `challenger` when Unison returned one. A cached 404 is never sent: it can predate
      * a lyric, or hide one only this caller is served, and a client that showed "no lyrics" from it would
      * then swap lyrics in.
      */
     async stream(
         videoId: string,
-        keyId: string | null,
+        caller: UnisonCaller,
         emit: (results: UnisonEventResults) => Promise<void>,
         waitUntil: (promise: Promise<unknown>) => void,
-        live: UnisonLiveRequest = this.startLive(videoId, keyId),
+        live: UnisonLiveRequest = this.startLive(videoId, caller),
     ): Promise<void> {
         const sharedEntry = await this.getSharedEntry(videoId);
         const shared = sharedEntry?.lookup ?? null;

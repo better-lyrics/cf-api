@@ -1,13 +1,13 @@
 import { Env, RankingEntry, RankingEventData, RankingPayload, RankingUnison } from "../types";
 import { observe } from "../observability";
-import { SHARED_CACHE_TTL_MS, UNISON_TIMEOUT_MS, UnisonLiveRequest, unisonBaseUrl, unisonHeaders } from "./Unison";
+import { SHARED_CACHE_TTL_MS, UNISON_TIMEOUT_MS, UnisonCaller, UnisonLiveRequest, unisonBaseUrl, unisonHeaders } from "./Unison";
 
 export type RankingLiveResult = { ranking: RankingPayload } | { error: Error };
 
 /** A live ranking lookup: either Unison's `/rankings` or the ranking riding on the `/lyrics` call. */
 export interface RankingLiveRequest {
     startedAt: number;
-    /** Whether the lookup carried the caller's Unison key, so the ranking has their votes. */
+    /** Whether the lookup carried the caller's Unison session, so the ranking has their votes. */
     personal: boolean;
     result: Promise<RankingLiveResult>;
 }
@@ -185,13 +185,13 @@ export class Ranking {
     }
 
     /** `GET /rankings?v=`, used when the request doesn't also stream Unison lyrics. Never rejects. */
-    startLive(videoId: string, keyId: string | null): RankingLiveRequest {
+    startLive(videoId: string, caller: UnisonCaller): RankingLiveRequest {
         const startedAt = Date.now();
         const result = (async (): Promise<RankingLiveResult> => {
             const url = new URL(`${unisonBaseUrl(this.env)}/rankings`);
             url.searchParams.set("v", videoId);
             const response = await fetch(url.toString(), {
-                headers: unisonHeaders(this.env, keyId),
+                headers: unisonHeaders(this.env, caller),
                 signal: AbortSignal.timeout(UNISON_TIMEOUT_MS),
             });
             observe({ rankingFetch: { responseStatus: response.status } });
@@ -201,17 +201,17 @@ export class Ranking {
             if (!isRankingPayload(ranking, videoId)) throw new Error("Unison returned an invalid ranking");
             return { ranking };
         })().catch(error => ({ error: error instanceof Error ? error : new Error(String(error)) }));
-        return { startedAt, personal: keyId !== null, result };
+        return { startedAt, personal: caller.session !== null, result };
     }
 
     /**
      * Reuses the ranking from the live `/lyrics?ranking=1` call instead of making a second request.
-     * `keyId` is the key that call was made with.
+     * `caller` is who that call was made for.
      */
-    static fromUnisonLive(videoId: string, live: UnisonLiveRequest, keyId: string | null): RankingLiveRequest {
+    static fromUnisonLive(videoId: string, live: UnisonLiveRequest, caller: UnisonCaller): RankingLiveRequest {
         return {
             startedAt: live.startedAt,
-            personal: keyId !== null,
+            personal: caller.session !== null,
             result: live.result.then((result): RankingLiveResult => {
                 if ("error" in result) return result;
                 if (!isRankingPayload(result.ranking, videoId)) return { error: new Error("Unison returned no ranking") };
@@ -222,9 +222,9 @@ export class Ranking {
 
     /**
      * Emits `shared` from D1 when it holds a current copy, then `personal` from the live lookup (or an
-     * error), and writes the live ranking back when it is newer than the shared copy. A live lookup made
-     * without the caller's key has no votes of theirs, so it is sent as `shared` too: the extension lets a
-     * `personal` ranking override the listener's own votes. A failed lookup is still a `personal` error,
+     * error), and writes the live ranking back when it is newer than the shared copy. Unison returns the
+     * caller's votes only for a session, so a lookup made without one (a bare key id or nothing) is sent as
+     * `shared` too: the extension lets a `personal` ranking override the listener's own votes. A failed lookup is still a `personal` error,
      * which tells the extension to ask Unison itself.
      */
     async stream(
