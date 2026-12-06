@@ -2,7 +2,7 @@ import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:
 import worker from '../src/index';
 
 export const UNISON_ORIGIN = 'https://unison.test';
-export const testEnv = { ...env, UNISON_API_URL: UNISON_ORIGIN, UNISON_INVALIDATE_SECRET: 'test-secret', UNISON_API_KEY: 'api-key' } as any;
+export const testEnv = { ...env, UNISON_API_URL: UNISON_ORIGIN, UNISON_INVALIDATE_SECRET: 'test-secret', UNISON_REFRESH_SECRET: 'refresh-old, refresh-secret', UNISON_API_KEY: 'api-key' } as any;
 
 export async function clearCacheTables(): Promise<void> {
     await env.DB.batch([env.DB.prepare('DELETE FROM unison_cache'), env.DB.prepare('DELETE FROM ranking_cache')]);

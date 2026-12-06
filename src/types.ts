@@ -99,6 +99,7 @@ export interface Env extends Omit<Cloudflare.Env, "DB"> {
     SPICY_API_KEY: string;
     SPICY_TOKEN_API_KEY: string;
     UNISON_INVALIDATE_SECRET?: string;
+    UNISON_REFRESH_SECRET?: string; // comma-separated, so a new secret can be added before the old one is removed
     UNISON_API_URL?: string;
     UNISON_API_KEY?: string; // sent as x-blyrics-api-key so Unison skips its per-IP read limit
     PARTNERS?: string; // JSON array of partner API keys, limits, and callbacks (see src/partners.ts)
