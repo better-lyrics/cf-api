@@ -486,6 +486,28 @@ describe('Ranking shared cache', () => {
         expect(stored.entries).toEqual([entry(1, 0, { hidden: true }), entry(2, 5), entry(3, 2)]);
     });
 
+    it('copies only known fields to the shared D1 copy, so an unknown per-user field never reaches it', async () => {
+        const unison = {
+            id: 7, syncType: 'line', rank: 1, voteScore: 0, effectiveScore: 0, voteCount: 1, effectiveVotes: 1,
+            upvotes: 1, downvotes: 0, confidence: 'low', proven: false, sealed: false,
+        } as const;
+        const personal = {
+            ...makeRanking('u1', 2, 1),
+            unison: { ...unison, userVote: 1, viewerKeyId: 'key' },
+            viewerKeyId: 'key', // top-level fields Unison might add for the caller
+            userVotes: { [`blf1:${'a'.repeat(64)}`]: 1 },
+        };
+        personal.entries = personal.entries.map(e => ({ ...e, mySubmission: true, userReport: 'bad_sync' }));
+        mockLyrics('/rankings?v=u1', 200, personal);
+
+        const events = await postLyrics({ videoId: 'u1', unisonKeyId: 'key', ranking: '1' });
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'personal', ranking: personal }]);
+        const stored = JSON.parse((await storedRanking('u1'))!.payload!);
+        expect(stored).toEqual({ ...withoutUserVotes(makeRanking('u1', 2)), unison });
+        expect(JSON.stringify(stored)).not.toMatch(/viewerKeyId|userVote|mySubmission|userReport/);
+    });
+
     it('orders hidden entries first, then by vote count, and caps at Unison\'s maxEntries', () => {
         const entries = [
             ...Array.from({ length: SHARED_RANKING_MAX_ENTRIES }, (_, i) => entry(100 + i, 1, { userVote: null })),
