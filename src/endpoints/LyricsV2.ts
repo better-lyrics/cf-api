@@ -4,6 +4,7 @@ import { LyricsService } from "../services/LyricsService";
 import { AppContext, StreamingEvent } from "../types";
 import { observe } from "../observability";
 import { verifyJwt, jwtFailureMessage } from "../auth";
+import { checkPartnerLimits, findPartner, Partner, PARTNER_KEY_HEADER } from "../partners";
 import { isValidVideoId, normalizeUnisonKeyId, Unison } from "../providers/Unison";
 
 export class LyricsV2 extends OpenAPIRoute {
@@ -13,6 +14,9 @@ export class LyricsV2 extends OpenAPIRoute {
         security: [
             {
                 bearerAuth: [],
+            },
+            {
+                partnerKeyAuth: [],
             },
         ],
         request: {
@@ -29,7 +33,7 @@ export class LyricsV2 extends OpenAPIRoute {
                             isrc: z.string().optional().describe("ISRC code (for Binimum provider)"),
                             unison: z.string().optional().describe("Set to 1 to stream Unison lyrics as `unison` provider events"),
                             unisonKeyId: z.string().optional().describe("Caller's Unison key id, forwarded so the personal lookup can include their vote and variants"),
-                            token: z.string().describe("JWT token"),
+                            token: z.string().optional().describe(`JWT token. Required unless the request carries a partner key in the ${PARTNER_KEY_HEADER} header`),
                         })
                     }
                 }
@@ -47,6 +51,9 @@ export class LyricsV2 extends OpenAPIRoute {
             "403": {
                 description: "Unauthorized"
             },
+            "429": {
+                description: "Partner key over its per-minute or daily limit. Retry-After says when to try again"
+            },
             "500": {
                 description: "Internal Error"
             }
@@ -59,8 +66,25 @@ export class LyricsV2 extends OpenAPIRoute {
 
         const form = await c.req.parseBody();
         const token = typeof form.token === 'string' ? form.token : '';
+        const partnerKey = request.headers.get(PARTNER_KEY_HEADER);
+        let partner: Partner | null = null;
 
-        if (!(env.BYPASS_AUTH === "true")) {
+        if (partnerKey !== null) {
+            partner = await findPartner(env, partnerKey);
+            if (!partner) {
+                return c.json({ error: 'Invalid API key', reason: 'invalid_api_key' }, 403);
+            }
+            const limit = await checkPartnerLimits(env, partner);
+            if (!limit.allowed) {
+                observe({ partnerLimited: { partner: partner.id, reason: limit.reason } });
+                return c.json(
+                    { error: 'Rate limit exceeded', reason: limit.reason },
+                    429,
+                    { 'Retry-After': String(limit.retryAfter) },
+                );
+            }
+            observe({ partner: partner.id });
+        } else if (!(env.BYPASS_AUTH === "true")) {
             if (!token) {
                 return c.json({ error: 'Authorization token missing', reason: 'missing_token' }, 403);
             }
@@ -111,7 +135,9 @@ export class LyricsV2 extends OpenAPIRoute {
         const cacheKey = cacheUrl.toString();
 
         const cache = caches.default;
-        const cachedResponse = await cache.match(cacheKey);
+        // Partners keep their own cache and only ask on a miss or after an invalidation callback, so they
+        // skip this per-location cache: it could hand back lyrics we just told them to drop.
+        const cachedResponse = partner ? undefined : await cache.match(cacheKey);
 
         if (cachedResponse) {
              observe({ usingCachedLyrics: true, v2: true });

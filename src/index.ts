@@ -10,6 +10,7 @@ import { UnisonInvalidate } from "./endpoints/UnisonInvalidate";
 import { flushObservability, runWithObservability } from "./observability";
 import { Spicy } from "./providers/Spicy";
 import { Unison } from "./providers/Unison";
+import { PARTNER_KEY_HEADER, purgeOldPartnerUsage, sendQueuedInvalidations } from "./partners";
 import { Env } from "./types";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -66,6 +67,11 @@ openapi.registry.registerComponent("securitySchemes", "apiKeyAuth", {
     in: "header",
     name: "x-admin-key",
 });
+openapi.registry.registerComponent("securitySchemes", "partnerKeyAuth", {
+    type: "apiKey",
+    in: "header",
+    name: PARTNER_KEY_HEADER,
+});
 openapi.registry.registerComponent("securitySchemes", "turnstileAuth", {
     type: "apiKey",
     in: "header",
@@ -98,8 +104,13 @@ export default {
             }
         });
     },
-    scheduled: async (_controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+    scheduled: async (controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+        if (controller.cron === "*/10 * * * *") {
+            ctx.waitUntil(sendQueuedInvalidations(env).then(run => console.log(JSON.stringify({ partnerInvalidations: run }))));
+            return;
+        }
         ctx.waitUntil(new Spicy(env).purgeExpired().then(deleted => console.log(JSON.stringify({ spicyPurgedRows: deleted }))));
         ctx.waitUntil(new Unison(env).purgeExpired().then(deleted => console.log(JSON.stringify({ unisonPurgedRows: deleted }))));
+        ctx.waitUntil(purgeOldPartnerUsage(env));
     }
 };

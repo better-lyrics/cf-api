@@ -40,6 +40,7 @@ export interface Env extends Omit<Cloudflare.Env, "DB"> {
     UNISON_INVALIDATE_SECRET?: string;
     UNISON_API_URL?: string;
     UNISON_API_KEY?: string; // sent as x-blyrics-api-key so Unison skips its per-IP read limit
+    PARTNERS?: string; // JSON array of partner API keys, limits, and callbacks (see src/partners.ts)
     ALLOWED_ORIGINS: string;
     LYRICS_BUCKET: R2Bucket;
 }

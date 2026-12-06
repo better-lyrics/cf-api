@@ -76,6 +76,48 @@ When a request is made to the worker:
     }
     ```
 
+### Partner API keys
+
+Trusted services, such as a client's own caching proxy, can call `POST /v2/lyrics` with an
+`x-api-key: <key>` header instead of a `token` JWT. These keys only work on `/v2/lyrics`; they
+are not admin keys. Each partner is limited per minute (the `PARTNER_RATE_LIMIT` binding in
+`wrangler.toml`, counted per Cloudflare location) and per UTC day (`dailyLimit`). Over either
+limit, the API answers `429` with a `Retry-After` header. Partner requests skip the per-location
+response cache, since partners keep their own cache.
+
+Partners with a callback are told when lyrics we have served for a video change or are removed
+(a provider refetch that finds different lyrics, a provider finding lyrics where it had none, an
+admin cache delete, or Spicy lyrics expiring). Callbacks don't cover `unison` events, which can be
+personalized per caller, so partners must not cache responses requested with `unison=1`.
+Changed videos are queued in D1 and sent every 10 minutes, at least a minute after the change, as
+
+```
+POST <callbackUrl>
+Authorization: Bearer <callbackSecret>
+Content-Type: application/json
+
+{"videoIds": ["dQw4w9WgXcQ", "..."]}
+```
+
+in batches of at most 100 ids. A batch is resent until every partner answers with a 2xx, for up
+to a day.
+
+Partners are configured in the `PARTNERS` secret, a JSON array:
+
+```json
+[{
+  "id": "ytm-rs",
+  "key": "<at least 32 random characters>",
+  "dailyLimit": 1000000,
+  "callbackUrl": "https://example.workers.dev/invalidate",
+  "callbackSecret": "<random secret>"
+}]
+```
+
+`dailyLimit` defaults to 1,000,000. `callbackUrl` and `callbackSecret` are optional, but must be set
+together. Generate keys and secrets with `openssl rand -base64 32` and set the secret with
+`npx wrangler secret put PARTNERS`.
+
 ### Lyrics
 
 * **URL**: `/lyrics` (relative to your worker's deployed URL)
