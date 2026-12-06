@@ -1,4 +1,4 @@
-import { Env, RankingEventData, RankingPayload } from "../types";
+import { Env, RankingEntry, RankingEventData, RankingPayload, RankingUnison } from "../types";
 import { observe } from "../observability";
 import { SHARED_CACHE_TTL_MS, UNISON_TIMEOUT_MS, UnisonLiveRequest, unisonBaseUrl, unisonHeaders } from "./Unison";
 
@@ -35,6 +35,33 @@ export function isRankingPayload(value: unknown, videoId: string): value is Rank
         && (value.unison === null || isPlainObject(value.unison));
 }
 
+/**
+ * The fields a shared copy keeps, as allowlists, so a per-user field Unison adds later never reaches D1
+ * and other listeners. Typed as records over the types' keys, so a field added to a type without being
+ * listed here (or a listed field that doesn't exist) fails to compile.
+ */
+const SHARED_RANKING_FIELDS: Record<Exclude<keyof RankingPayload, "entries" | "unison">, true> = {
+    schema: true, videoId: true, version: true, priorsVersion: true, priors: true, w: true, voting: true,
+};
+const SHARED_ENTRY_FIELDS: Record<Exclude<keyof RankingEntry, "userVote">, true> = {
+    fingerprint: true, providers: true, syncType: true, lineCount: true, rank: true, voteScore: true,
+    effectiveScore: true, voteCount: true, effectiveVotes: true, upvotes: true, downvotes: true,
+    confidence: true, proven: true, hidden: true,
+};
+const SHARED_UNISON_FIELDS: Record<keyof RankingUnison, true> = {
+    id: true, syncType: true, rank: true, voteScore: true, effectiveScore: true, voteCount: true,
+    effectiveVotes: true, upvotes: true, downvotes: true, confidence: true, proven: true, sealed: true,
+};
+
+/** Copies only the allowlisted fields that are present. */
+function pick<T extends object>(value: T, fields: Partial<Record<keyof T, true>>): Partial<T> {
+    const picked: Partial<T> = {};
+    for (const key of Object.keys(fields) as (keyof T)[]) {
+        if (value[key] !== undefined) picked[key] = value[key];
+    }
+    return picked;
+}
+
 /** Unison's `providerRanking.maxEntries` default: the most entries a shared ranking lists. */
 export const SHARED_RANKING_MAX_ENTRIES = 50;
 
@@ -42,7 +69,8 @@ export const SHARED_RANKING_MAX_ENTRIES = 50;
  * The shared copy of a ranking, as Unison's `buildSharedRanking` would cache it in `r:<videoId>`. A personal
  * payload appends entries only the caller has voted on (held votes with no counted votes, or entries past
  * the cap), so they are filtered out with the same rules: with voting on, only entries a vote counts on or
- * that are hidden, hidden first, then by vote count, capped. `userVote` is removed from every entry.
+ * that are hidden, hidden first, then by vote count, capped. Only the allowlisted fields are copied, so
+ * `userVote` (and any other per-user field) is left out.
  * The sort is stable, so Unison's own order (its last tiebreak is the entry id) is kept among equals.
  */
 export function sharedRanking(ranking: RankingPayload): RankingPayload {
@@ -54,12 +82,13 @@ export function sharedRanking(ranking: RankingPayload): RankingPayload {
                 || b.entry.voteCount - a.entry.voteCount
                 || a.index - b.index)
             .slice(0, SHARED_RANKING_MAX_ENTRIES)
-            .map(({ entry }) => {
-                const { userVote: _userVote, ...rest } = entry;
-                return rest;
-            })
+            .map(({ entry }) => pick(entry, SHARED_ENTRY_FIELDS) as RankingEntry)
         : [];
-    return { ...ranking, entries };
+    return {
+        ...pick(ranking, SHARED_RANKING_FIELDS),
+        entries,
+        unison: ranking.unison ? pick(ranking.unison, SHARED_UNISON_FIELDS) as RankingUnison : null,
+    } as RankingPayload;
 }
 
 export class Ranking {
