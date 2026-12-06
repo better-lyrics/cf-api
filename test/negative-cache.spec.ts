@@ -1,16 +1,9 @@
 import { env } from 'cloudflare:test';
-import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { CacheService } from '../src/services/CacheService';
 
 const cache = new CacheService(env as any);
 const DAY = 86400;
-
-beforeAll(async () => {
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS negative_mappings (
-        source_platform TEXT NOT NULL, source_track_id TEXT NOT NULL, created_at INTEGER NOT NULL,
-        PRIMARY KEY (source_platform, source_track_id)
-    )`).run();
-});
 
 beforeEach(async () => {
     await env.DB.prepare('DELETE FROM negative_mappings').run();
