@@ -34,7 +34,7 @@ function parseItem(value: unknown): RefreshItem | null {
 export class UnisonRefresh extends OpenAPIRoute {
     schema: OpenAPIRouteSchema = {
         summary: "Refresh cached Unison lookups and rankings",
-        description: "Called by Unison with recomputed shared payloads. Each item is written only when its version is newer than the cached one.",
+        description: "Called by Unison with recomputed shared payloads, authorized with `UNISON_REFRESH_SECRET`. Each item is written only when its version is newer than the cached one.",
         tags: ["Cache"],
         security: [
             {
@@ -77,7 +77,9 @@ export class UnisonRefresh extends OpenAPIRoute {
     async handle(c: AppContext) {
         const authorization = c.req.header("Authorization");
         const provided = authorization?.startsWith("Bearer ") ? authorization.slice(7).trim() : null;
-        if (!(await matchesAnySecret(provided, [c.env.UNISON_INVALIDATE_SECRET]))) {
+        // Its own secret: a refresh writes the lyrics every listener is served, while the invalidate secret only drops rows.
+        const secrets = (c.env.UNISON_REFRESH_SECRET ?? "").split(",").map(secret => secret.trim());
+        if (!(await matchesAnySecret(provided, secrets))) {
             return c.json({ ok: false, error: "Unauthorized" }, 403);
         }
 

@@ -1,5 +1,6 @@
-import { env, fetchMock } from 'cloudflare:test';
+import { env, createExecutionContext, fetchMock, waitOnExecutionContext } from 'cloudflare:test';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import worker from '../src/index';
 import { Ranking, SHARED_RANKING_MAX_ENTRIES, sharedRanking } from '../src/providers/Ranking';
 import { Unison } from '../src/providers/Unison';
 import { RankingEntry, RankingPayload } from '../src/types';
@@ -243,20 +244,45 @@ describe('POST /unison/refresh', () => {
     it('rejects a missing or wrong secret', async () => {
         expect((await postJson('/unison/refresh', null, { items: [item('a', 1)] })).status).toBe(403);
         expect((await postJson('/unison/refresh', 'Bearer nope', { items: [item('a', 1)] })).status).toBe(403);
-        expect((await postJson('/unison/refresh', 'test-secret', { items: [item('a', 1)] })).status).toBe(403);
+        expect((await postJson('/unison/refresh', 'refresh-secret', { items: [item('a', 1)] })).status).toBe(403);
         expect(await storedRanking('a')).toBeNull();
+    });
+
+    it('takes only its own secret, any of the comma-separated ones, and not the invalidate secret', async () => {
+        expect((await postJson('/unison/refresh', 'Bearer test-secret', { items: [item('a', 1)] })).status).toBe(403);
+        expect(await storedRanking('a')).toBeNull();
+        expect((await postJson('/unison/refresh', 'Bearer refresh-old', { items: [item('a', 1)] })).status).toBe(200);
+        expect((await postJson('/unison/refresh', 'Bearer refresh-secret', { items: [item('a', 2)] })).status).toBe(200);
+        expect((await storedRanking('a'))?.version).toBe(2);
+        // And the refresh secret can't invalidate.
+        expect((await postJson('/unison/invalidate', 'Bearer refresh-secret', { videoIds: ['a'] })).status).toBe(403);
+    });
+
+    it('rejects every push when UNISON_REFRESH_SECRET is not set', async () => {
+        const ctx = createExecutionContext();
+        const response = await worker.fetch(
+            new Request('http://localhost/unison/refresh', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer test-secret' },
+                body: JSON.stringify({ items: [item('a', 1)] }),
+            }),
+            { ...testEnv, UNISON_REFRESH_SECRET: undefined },
+            ctx,
+        );
+        await waitOnExecutionContext(ctx);
+        expect(response.status).toBe(403);
     });
 
     it('rejects a body without 1 to 100 items', async () => {
         for (const body of [null, {}, { items: 'x' }, { items: [] }, { items: Array.from({ length: 101 }, (_, i) => item(`v${i}`, 1)) }]) {
-            const response = await postJson('/unison/refresh', 'Bearer test-secret', body);
+            const response = await postJson('/unison/refresh', 'Bearer refresh-secret', body);
             expect(response.status).toBe(400);
             expect(await response.json()).toMatchObject({ ok: false });
         }
     });
 
     it('writes both caches without personal fields', async () => {
-        const response = await postJson('/unison/refresh', 'Bearer test-secret', {
+        const response = await postJson('/unison/refresh', 'Bearer refresh-secret', {
             items: [
                 item('p1', 3),
                 { videoId: 'p2', version: 1, unison: { found: false }, ranking: makeRanking('p2', 1) },
@@ -275,7 +301,7 @@ describe('POST /unison/refresh', () => {
     });
 
     it('tombstones the videos of invalid items in the same batch, and does not count them', async () => {
-        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer refresh-secret', body).then(r => r.json());
         const ids = ['bad1', 'bad2', 'bad3', 'bad4'];
         expect(await refresh({ items: ids.map(id => item(id, 1)) })).toEqual({ ok: true, written: 4 });
 
@@ -302,7 +328,7 @@ describe('POST /unison/refresh', () => {
     });
 
     it('writes only versions newer than the stored one, or equal over a live copy', async () => {
-        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer refresh-secret', body).then(r => r.json());
 
         expect(await refresh({ items: [item('g1', 5)] })).toEqual({ ok: true, written: 1 });
         expect(await refresh({ items: [item('g1', 4, { unison: { found: false } })] })).toEqual({ ok: true, written: 0 });
@@ -321,14 +347,14 @@ describe('POST /unison/refresh', () => {
         await new Unison(testEnv).saveShared('eq1', { found: false }, Date.now() - 10, 4);
         expect((await storedRanking('eq1'))?.version).toBe(4);
 
-        const response = await postJson('/unison/refresh', 'Bearer test-secret', { items: [item('eq1', 4)] });
+        const response = await postJson('/unison/refresh', 'Bearer refresh-secret', { items: [item('eq1', 4)] });
         expect(await response.json()).toEqual({ ok: true, written: 1 });
         expect(await new Ranking(testEnv).getShared('eq1')).toEqual({ version: 4, ranking: withoutUserVotes(makeRanking('eq1', 4, 1)) });
         expect((await new Unison(testEnv).getShared('eq1'))?.found).toBe(true);
     });
 
     it('does not replace a tombstone at the same version', async () => {
-        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body).then(r => r.json());
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer refresh-secret', body).then(r => r.json());
         await refresh({ items: [item('eq2', 3)] });
         await postJson('/unison/invalidate', 'Bearer test-secret', { videoIds: ['eq2'] });
 
@@ -338,7 +364,7 @@ describe('POST /unison/refresh', () => {
     });
 
     it('replaces an invalidation tombstone with a newer push', async () => {
-        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer test-secret', body);
+        const refresh = (body: unknown) => postJson('/unison/refresh', 'Bearer refresh-secret', body);
         await refresh({ items: [item('t1', 1)] });
 
         expect((await postJson('/unison/invalidate', 'Bearer test-secret', { videoIds: ['t1'] })).status).toBe(200);
