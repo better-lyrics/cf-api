@@ -1,5 +1,5 @@
 import { env, createExecutionContext, waitOnExecutionContext, fetchMock } from 'cloudflare:test';
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import worker from '../src/index';
 import {
     checkPartnerLimits,
@@ -25,16 +25,6 @@ const testEnv = {
     PARTNERS: JSON.stringify(partnersConfig),
     PARTNER_RATE_LIMIT: { limit: async () => ({ success: true }) },
 } as any;
-
-beforeAll(async () => {
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS partner_usage (
-        partner_id TEXT NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (partner_id, day)
-    ) WITHOUT ROWID`).run();
-    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS partner_invalidations (
-        video_id TEXT PRIMARY KEY, queued_at INTEGER NOT NULL, until_delivered INTEGER NOT NULL DEFAULT 0
-    ) WITHOUT ROWID`).run();
-});
 
 beforeEach(async () => {
     await env.DB.prepare('DELETE FROM partner_usage').run();

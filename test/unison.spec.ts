@@ -1,8 +1,8 @@
 import { createExecutionContext, waitOnExecutionContext, fetchMock } from 'cloudflare:test';
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import worker from '../src/index';
 import { Unison, UnisonEventResults } from '../src/providers/Unison';
-import { clearCacheTables, createCacheTables, testEnv, UNISON_ORIGIN } from './helpers';
+import { clearCacheTables, testEnv, UNISON_ORIGIN } from './helpers';
 
 const primary = { id: 7, videoId: 'vid', lyrics: '[00:01.00] hello', format: 'lrc', voteCount: 3, userVote: 1, variant: 'primary' };
 
@@ -19,8 +19,6 @@ async function runStream(videoId: string, keyId: string | null = 'key') {
     await Promise.all(pending);
     return events;
 }
-
-beforeAll(createCacheTables);
 
 beforeEach(async () => {
     await clearCacheTables();
@@ -137,7 +135,7 @@ describe('POST /unison/invalidate', () => {
 });
 
 describe('POST /v2/lyrics with unison=1', () => {
-    // The test DB has no provider tables, so the pipeline takes its error path; the stream must still carry Unison.
+    // No provider upstream is mocked, so the pipeline takes its error path; the stream must still carry Unison.
     it('keeps the stream open until the Unison lookup is sent', async () => {
         mockUnison('streamvid', 404);
         const body = new URLSearchParams({ videoId: 'streamvid', unison: '1', unisonKeyId: 'key', token: 'x' });

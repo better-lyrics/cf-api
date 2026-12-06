@@ -1,9 +1,9 @@
 import { env, fetchMock } from 'cloudflare:test';
-import { describe, it, expect, beforeAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { Ranking, SHARED_RANKING_MAX_ENTRIES, sharedRanking } from '../src/providers/Ranking';
 import { Unison } from '../src/providers/Unison';
 import { RankingEntry, RankingPayload } from '../src/types';
-import { clearCacheTables, createCacheTables, postJson, postLyrics, SseEvent, testEnv, UNISON_ORIGIN } from './helpers';
+import { clearCacheTables, postJson, postLyrics, SseEvent, testEnv, UNISON_ORIGIN } from './helpers';
 
 const primary = { id: 7, videoId: 'vid', lyrics: '[00:01.00] hello', format: 'lrc', voteCount: 3, userVote: 1, variant: 'primary' };
 const challenger = { id: 9, videoId: 'vid', lyrics: '[00:01.00] hi', format: 'lrc', voteCount: 0, variant: 'explore' };
@@ -64,8 +64,6 @@ async function seedRanking(videoId: string, version: number) {
 
 const rankingEvents = (events: SseEvent[]) => events.filter(e => e.type === 'ranking').map(e => e.data);
 const unisonEvents = (events: SseEvent[]) => events.filter(e => e.type === 'provider' && e.data.provider === 'unison').map(e => e.data.results);
-
-beforeAll(createCacheTables);
 
 beforeEach(async () => {
     await clearCacheTables();

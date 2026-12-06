@@ -4,21 +4,6 @@ import worker from '../src/index';
 export const UNISON_ORIGIN = 'https://unison.test';
 export const testEnv = { ...env, UNISON_API_URL: UNISON_ORIGIN, UNISON_INVALIDATE_SECRET: 'test-secret', UNISON_API_KEY: 'api-key' } as any;
 
-/** The tables the Unison and ranking caches use, as migrations 0015 and 0019 leave them. */
-export async function createCacheTables(): Promise<void> {
-    await env.DB.batch([
-        env.DB.prepare(`CREATE TABLE IF NOT EXISTS unison_cache (
-            video_id TEXT PRIMARY KEY, found INTEGER, payload TEXT,
-            fetched_at INTEGER NOT NULL DEFAULT 0, invalidated_at INTEGER NOT NULL DEFAULT 0,
-            version INTEGER NOT NULL DEFAULT 0
-        )`),
-        env.DB.prepare(`CREATE TABLE IF NOT EXISTS ranking_cache (
-            video_id TEXT PRIMARY KEY, version INTEGER NOT NULL DEFAULT 0, payload TEXT,
-            fetched_at INTEGER NOT NULL DEFAULT 0, invalidated_at INTEGER NOT NULL DEFAULT 0
-        )`),
-    ]);
-}
-
 export async function clearCacheTables(): Promise<void> {
     await env.DB.batch([env.DB.prepare('DELETE FROM unison_cache'), env.DB.prepare('DELETE FROM ranking_cache')]);
 }
