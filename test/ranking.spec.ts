@@ -78,7 +78,7 @@ afterEach(() => {
     fetchMock.deactivate();
 });
 
-// The test DB has no provider tables, so the provider pipeline takes its error path in every request below.
+// No provider upstream is mocked, so the provider pipeline takes its error path in every request below.
 describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
     it('sends the shared ranking from D1, then the personal one from the single Unison call', async () => {
         await seedRanking('rv1', 1);
@@ -106,6 +106,21 @@ describe('POST /v2/lyrics with ranking=1 and unison=1', () => {
         const unison = await storedUnison('rv1');
         expect(unison?.version).toBe(2);
         expect(JSON.parse(unison!.payload!)).not.toHaveProperty('userVote');
+    });
+
+    it('sends the ranking from a keyless Unison call as shared, never personal', async () => {
+        const live = makeRanking('rv8', 2);
+        fetchMock.get(UNISON_ORIGIN)
+            .intercept({ path: '/lyrics?v=rv8&ranking=1', headers: { 'x-blyrics-api-key': 'api-key' } })
+            .reply(200, (opts) => {
+                expect(new Headers(opts.headers as HeadersInit).has('x-key-id')).toBe(false);
+                return JSON.stringify({ data: { ...primary, videoId: 'rv8' }, ranking: live });
+            });
+
+        const events = await postLyrics({ videoId: 'rv8', unison: '1', ranking: '1' });
+
+        expect(rankingEvents(events)).toEqual([{ stage: 'shared', ranking: live }]);
+        expect((await storedRanking('rv8'))?.version).toBe(2);
     });
 
     it('keeps ranking and challenger out of the lyric data it sends and caches', async () => {
@@ -202,6 +217,25 @@ describe('POST /v2/lyrics with ranking=1 and no unison', () => {
         mockLyrics('/rankings?v=rr3', 200, makeRanking('someone-else', 1));
         expect(rankingEvents(await postLyrics({ videoId: 'rr3', unisonKeyId: 'key', ranking: '1' })))
             .toEqual([{ stage: 'personal', error: true }]);
+    });
+
+    it('sends a ranking fetched without a key as shared, never personal', async () => {
+        await seedRanking('rr4', 1);
+        const live = makeRanking('rr4', 2);
+        fetchMock.get(UNISON_ORIGIN)
+            .intercept({ path: '/rankings?v=rr4', headers: { 'x-blyrics-api-key': 'api-key' } })
+            .reply(200, (opts) => {
+                expect(new Headers(opts.headers as HeadersInit).has('x-key-id')).toBe(false);
+                return JSON.stringify(live);
+            });
+
+        const events = await postLyrics({ videoId: 'rr4', ranking: '1' });
+
+        expect(rankingEvents(events)).toEqual([
+            { stage: 'shared', ranking: makeRanking('rr4', 1) },
+            { stage: 'shared', ranking: live },
+        ]);
+        expect((await storedRanking('rr4'))?.version).toBe(2);
     });
 
     it('skips the ranking for an invalid video id', async () => {
