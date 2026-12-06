@@ -33,7 +33,7 @@ beforeAll(async () => {
     ) WITHOUT ROWID`).run();
     await env.DB.prepare(`CREATE TABLE IF NOT EXISTS partner_invalidations (
         video_id TEXT PRIMARY KEY, queued_at INTEGER NOT NULL
-    )`).run();
+    ) WITHOUT ROWID`).run();
 });
 
 beforeEach(async () => {

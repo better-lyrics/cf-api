@@ -7,9 +7,9 @@ CREATE TABLE IF NOT EXISTS partner_usage (
 ) WITHOUT ROWID;
 
 -- Videos whose lyrics changed, waiting to be sent to partner invalidation callbacks.
+-- WITHOUT ROWID and no index on queued_at, so queueing or clearing a video is one row write. The queue
+-- is drained every 10 minutes, so the sender scanning it in full only costs a few reads.
 CREATE TABLE IF NOT EXISTS partner_invalidations (
   video_id TEXT PRIMARY KEY,
   queued_at INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_partner_invalidations_queued_at ON partner_invalidations (queued_at);
+) WITHOUT ROWID;
