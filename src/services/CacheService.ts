@@ -201,7 +201,7 @@ export class CacheService {
 
     async deleteSpicyLyrics(videoId: string) {
         await this.deleteR2BackedRow('spicy_lyrics_cache', videoId);
-        await queuePartnerInvalidation(this.env, [videoId]);
+        await queuePartnerInvalidation(this.env, [videoId], { untilDelivered: true });
     }
 
     async deleteSpicyLyricsUpdatedBefore(cutoff: number): Promise<number> {
@@ -217,7 +217,7 @@ export class CacheService {
             await this.env.DB.prepare(`DELETE FROM spicy_lyrics_cache WHERE rowid IN (${results.map((_, i) => `?${i + 1}`).join(', ')})`)
                 .bind(...results.map(row => row.id)).run();
             // Spicy's terms don't allow keeping its lyrics past 30 days, so partners drop them too.
-            await queuePartnerInvalidation(this.env, results.map(row => row.video_id));
+            await queuePartnerInvalidation(this.env, results.map(row => row.video_id), { untilDelivered: true });
             deleted += results.length;
         }
     }

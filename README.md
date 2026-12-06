@@ -100,7 +100,12 @@ Content-Type: application/json
 ```
 
 in batches of at most 100 ids. A batch is resent until every partner answers with a 2xx, for up
-to a day.
+to a day. Changes to Spicy lyrics are resent for as long as it takes.
+
+Spicy Lyrics' terms don't allow keeping its lyrics more than 30 days after they were fetched from
+Spicy. The `spicy` provider event includes `fetchedAt`, the Unix time in seconds when we fetched
+those lyrics (`spicyFetchedAt` in `/lyrics`). Partners that cache responses must drop Spicy lyrics
+by `fetchedAt + 30 days`, even if a callback never arrives.
 
 Partners are configured in the `PARTNERS` secret, a JSON array:
 

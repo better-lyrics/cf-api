@@ -236,6 +236,7 @@ export class LyricsService {
             spicyLyrics: null,
             spicyTimingType: null,
             spicyAttribution: null,
+            spicyFetchedAt: null,
         };
 
         const currentArtist = artists.join(', ');
@@ -302,7 +303,8 @@ export class LyricsService {
                         fullResponse.spicyLyrics = lyrics.lyrics;
                         fullResponse.spicyTimingType = lyrics.timingType;
                         fullResponse.spicyAttribution = lyrics.attribution;
-                        onEvent({ type: 'provider', data: { provider: 'spicy', results: { lyrics: lyrics.lyrics, timingType: lyrics.timingType, attribution: lyrics.attribution } } });
+                        fullResponse.spicyFetchedAt = lyrics.timestamp;
+                        onEvent({ type: 'provider', data: { provider: 'spicy', results: { lyrics: lyrics.lyrics, timingType: lyrics.timingType, attribution: lyrics.attribution, fetchedAt: lyrics.timestamp } } });
                     }
                 })
                 .catch(e => {
