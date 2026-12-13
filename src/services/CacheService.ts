@@ -32,6 +32,10 @@ const DEFAULT_NEGATIVE_CACHE_TTL_LRCLIB = 86400; // LRCLib gets community upload
 // Concurrent requests that all find a stale negative entry only rewrite it once per this window.
 const NEGATIVE_REWRITE_WINDOW = 3600;
 const DEFAULT_NEGATIVE_CACHE_TTL_SPICY = 3 * 86400;
+// Most "no lyrics" entries are never read before they expire: the song isn't asked for again in time.
+// So an entry is only written this often. A song that keeps being asked for still gets one after a
+// few misses, at the cost of a few extra provider calls, and the long tail mostly costs no write.
+const DEFAULT_NEGATIVE_WRITE_CHANCE = 0.25;
 
 export class CacheService {
     constructor(private env: Env) {}
@@ -303,7 +307,10 @@ export class CacheService {
         return { hit: true, stale: false };
     }
 
-    async saveNegative(source_platform: SourcePlatform, source_track_id: string): Promise<void> {
+    async saveNegative(source_platform: SourcePlatform, source_track_id: string, random: () => number = Math.random): Promise<void> {
+        const chance = this.env.NEGATIVE_WRITE_CHANCE ? parseFloat(this.env.NEGATIVE_WRITE_CHANCE) : DEFAULT_NEGATIVE_WRITE_CHANCE;
+        if (random() >= chance) return;
+
         const now = Math.floor(Date.now() / 1000);
         // Re-affirming an existing entry restarts its TTL, but an entry written in the last
         // NEGATIVE_REWRITE_WINDOW seconds is left alone so a burst of requests writes it once.

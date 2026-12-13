@@ -29,6 +29,7 @@ export interface Env extends Omit<Cloudflare.Env, "DB"> {
     REFETCH_THRESHOLD?: string; // seconds
     REFETCH_CHANCE?: string; // 0.0 to 1.0
     NEGATIVE_CACHE_TTL_LRCLIB?: string; // seconds
+    NEGATIVE_WRITE_CHANCE?: string; // 0.0 to 1.0, how often a "no lyrics" answer is written to the negative cache
     BYPASS_AUTH: string;
     JWT_SECRET: string;
     ADMIN_KEYS: string;
