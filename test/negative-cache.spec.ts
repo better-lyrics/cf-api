@@ -2,7 +2,8 @@ import { env } from 'cloudflare:test';
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { CacheService } from '../src/services/CacheService';
 
-const cache = new CacheService(env as any);
+// Always write, so these tests see every entry; the sampling has its own test.
+const cache = new CacheService({ ...env, NEGATIVE_WRITE_CHANCE: '1' } as any);
 const DAY = 86400;
 
 beforeAll(async () => {
@@ -62,5 +63,13 @@ describe('negative cache', () => {
 
         await cache.saveNegative('kugou', 'vid');
         expect(await cache.getNegative('kugou', 'vid')).toEqual({ hit: true, stale: false });
+    });
+
+    it('writes only a sample of "no lyrics" answers', async () => {
+        const sampled = new CacheService(env as any);
+        await sampled.saveNegative('spicy', 'skipped', () => 0.25);
+        await sampled.saveNegative('spicy', 'written', () => 0.24);
+        expect(await createdAt('spicy', 'skipped')).toBeUndefined();
+        expect(await createdAt('spicy', 'written')).toBeDefined();
     });
 });
