@@ -192,6 +192,7 @@ export class Ranking {
             url.searchParams.set("v", videoId);
             const response = await fetch(url.toString(), {
                 headers: unisonHeaders(this.env, caller),
+                redirect: "manual",
                 signal: AbortSignal.timeout(UNISON_TIMEOUT_MS),
             });
             observe({ rankingFetch: { responseStatus: response.status } });

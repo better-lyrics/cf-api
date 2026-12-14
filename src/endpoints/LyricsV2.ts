@@ -39,7 +39,7 @@ export class LyricsV2 extends OpenAPIRoute {
                             alwaysFetchMetadata: z.string().optional(),
                             isrc: z.string().optional().describe("ISRC code (for Binimum provider)"),
                             unison: z.string().optional().describe("Set to 1 to stream Unison lyrics as `unison` provider events"),
-                            unisonSession: z.string().optional().describe("Caller's Unison session token (from Unison's POST /auth/session). Forwarded to Unison as a bearer, so the personal lookup and ranking include their votes. In the body rather than a header so the request stays a simple CORS request"),
+                            unisonSession: z.string().optional().describe("Short-lived lyricsToken from Unison's POST /auth/device or /auth/refresh. Forwarded to Unison as a bearer, so the personal lookup and ranking include their votes. In the body rather than a header so the request stays a simple CORS request"),
                             unisonKeyId: z.string().optional().describe("Caller's Unison key id. Used only without unisonSession: Unison then serves the caller's own lyric and exploration arm, but not their votes"),
                             ranking: z.string().optional().describe("Set to 1 to stream the crowd ranking as `ranking` events (shared, then personal)"),
                             explore: z.string().optional().describe("Set to `client` (with ranking=1) so Unison returns a cold challenger instead of exploring server-side"),

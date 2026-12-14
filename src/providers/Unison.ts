@@ -57,7 +57,7 @@ interface SharedEntry {
 }
 
 /**
- * Who a live Unison lookup is made for. A session (from Unison's `POST /auth/session`) proves the key, so
+ * Who a live Unison lookup is made for. The device session's lyricsToken proves the key for reads, so
  * Unison answers with the caller's votes. A bare key id is public: Unison still uses it for the caller's own
  * lyric and the exploration bucket, but never returns its votes for it.
  */
@@ -239,6 +239,7 @@ export class Unison {
 
         const response = await fetch(url.toString(), {
             headers: unisonHeaders(this.env, caller),
+            redirect: "manual",
             signal: AbortSignal.timeout(UNISON_TIMEOUT_MS),
         });
         observe({ unisonFetch: { responseStatus: response.status } });
