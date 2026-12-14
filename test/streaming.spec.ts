@@ -4,7 +4,7 @@ import worker from '../src/index';
 
 describe('LyricsV2 Streaming', () => {
     it('returns a 403 when authorization is missing', async () => {
-        const request = new Request('http://localhost/v2/lyrics?videoId=abc');
+        const request = new Request('http://localhost/v2/lyrics', { method: 'POST', body: new URLSearchParams({ videoId: 'abc' }) });
         const ctx = createExecutionContext();
         // @ts-expect-error: partial environment mock for test
         const response = await worker.fetch(request, { ...env, BYPASS_AUTH: "false" }, ctx);
@@ -12,7 +12,7 @@ describe('LyricsV2 Streaming', () => {
     });
 
     it('returns a stream when authorized (bypassed)', async () => {
-        const request = new Request('http://localhost/v2/lyrics?videoId=abc');
+        const request = new Request('http://localhost/v2/lyrics', { method: 'POST', body: new URLSearchParams({ videoId: 'abc' }) });
         const ctx = createExecutionContext();
         // @ts-expect-error: partial environment mock for test
         const response = await worker.fetch(request, { ...env, BYPASS_AUTH: "true" }, ctx);
