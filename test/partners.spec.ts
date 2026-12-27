@@ -216,14 +216,30 @@ describe('partner invalidation callbacks', () => {
         expect(await queued()).toEqual([]);
     });
 
-    it('sends at most 100 videos per callback', async () => {
-        await queuePartnerInvalidation(testEnv, Array.from({ length: 150 }, (_, i) => `v${i}`));
+    it('sends at most 10 videos per callback', async () => {
+        await queuePartnerInvalidation(testEnv, Array.from({ length: 15 }, (_, i) => `v${i}`));
         await ageQueue(120);
         const { calls, fetcher } = recorder();
 
         await sendQueuedInvalidations(testEnv, fetcher);
-        expect(calls.map(call => call.body.videoIds.length)).toEqual([100, 100, 50, 50]);
+        expect(calls.map(call => call.body.videoIds.length)).toEqual([10, 10, 5, 5]);
         expect(await queued()).toEqual([]);
+    });
+
+    it('stops starting batches once a run has used its time budget, leaving the rest queued', async () => {
+        await queuePartnerInvalidation(testEnv, Array.from({ length: 30 }, (_, i) => `v${i}`));
+        await ageQueue(120);
+        const { calls, fetcher } = recorder();
+        // Each callback round takes three minutes, so the third batch would start past the five-minute budget.
+        let time = 0;
+        const slowFetcher = (async (...args: Parameters<typeof fetch>) => {
+            time += 90_000;
+            return fetcher(...args);
+        }) as typeof fetch;
+
+        expect(await sendQueuedInvalidations(testEnv, slowFetcher, () => time)).toEqual({ sent: 20, retrying: 0, dropped: 0 });
+        expect(calls).toHaveLength(4);
+        expect(await queued()).toHaveLength(10);
     });
 
     it('keeps videos for a retry when a partner fails, and drops them after a day', async () => {
