@@ -7,10 +7,12 @@ import { VerifyTurnstile } from "./endpoints/VerifyTurnstile";
 import { DeleteCache } from "./endpoints/DeleteCache";
 import { RevalidateCache } from "./endpoints/RevalidateCache";
 import { UnisonInvalidate } from "./endpoints/UnisonInvalidate";
+import { UnisonRefresh } from "./endpoints/UnisonRefresh";
 import { flushObservability, runWithObservability } from "./observability";
 import { Spicy } from "./providers/Spicy";
 import { Unison } from "./providers/Unison";
 import { PARTNER_KEY_HEADER, purgeOldPartnerUsage, sendQueuedInvalidations } from "./partners";
+import { Ranking } from "./providers/Ranking";
 import { Env } from "./types";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -84,6 +86,7 @@ openapi.post("/verify-turnstile", VerifyTurnstile);
 openapi.post("/revalidate", RevalidateCache);
 openapi.delete("/cache", DeleteCache);
 openapi.post("/unison/invalidate", UnisonInvalidate);
+openapi.post("/unison/refresh", UnisonRefresh);
 
 // Manual route for assets
 app.get("/challenge", (c) => {
@@ -112,5 +115,10 @@ export default {
         ctx.waitUntil(new Spicy(env).purgeExpired().then(deleted => console.log(JSON.stringify({ spicyPurgedRows: deleted }))));
         ctx.waitUntil(new Unison(env).purgeExpired().then(deleted => console.log(JSON.stringify({ unisonPurgedRows: deleted }))));
         ctx.waitUntil(purgeOldPartnerUsage(env));
+        // Caught so a failure (such as ranking_cache missing because the code deployed before its migration) is
+        // logged instead of rejecting unhandled.
+        ctx.waitUntil(new Ranking(env).purgeExpired()
+            .then(deleted => console.log(JSON.stringify({ rankingPurgedRows: deleted })))
+            .catch(e => console.error(JSON.stringify({ rankingPurgeError: e?.message ?? String(e) }))));
     }
 };
