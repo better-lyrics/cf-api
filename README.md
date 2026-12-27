@@ -99,8 +99,8 @@ Content-Type: application/json
 {"videoIds": ["dQw4w9WgXcQ", "..."]}
 ```
 
-in batches of at most 100 ids. A batch is resent until every partner answers with a 2xx, for up
-to a day. Changes to Spicy lyrics are resent for as long as it takes.
+in batches of at most 100 ids (currently 10). Each call has 30 seconds to answer. A batch is resent
+until every partner answers with a 2xx, for up to a day. Changes to Spicy lyrics are resent for as long as it takes.
 
 Spicy Lyrics' terms don't allow keeping its lyrics more than 30 days after they were fetched from
 Spicy. The `spicy` provider event includes `fetchedAt`, the Unix time in seconds when we fetched

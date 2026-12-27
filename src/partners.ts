@@ -22,10 +22,14 @@ const USAGE_SAMPLE = 10;
 const CALLBACK_SETTLE_SECONDS = 60;
 // Callbacks that keep failing are dropped after this long, unless they were queued untilDelivered.
 const CALLBACK_MAX_AGE_SECONDS = 24 * 60 * 60;
-// Matches the batch size partners are asked to accept, and D1's 100 bound parameters per statement.
-const CALLBACK_BATCH_SIZE = 100;
+// Partners are asked to accept up to 100 ids per call (also D1's bound-parameter limit), but small
+// batches keep each call quick: a partner deleting every cached variant of 100 videos can take longer
+// than the timeout.
+const CALLBACK_BATCH_SIZE = 10;
 const CALLBACK_ROWS_PER_RUN = 1000;
-const CALLBACK_TIMEOUT_MS = 10_000;
+const CALLBACK_TIMEOUT_MS = 30_000;
+// A run stops starting new batches after this long, so a slow partner can't push it past the next run.
+const CALLBACK_RUN_BUDGET_MS = 5 * 60 * 1000;
 
 export interface Partner {
     id: string;
@@ -223,8 +227,9 @@ export interface InvalidationRun {
  * queue once every partner accepted it; otherwise it is retried on the next run until it is a day old,
  * or for as long as it takes if it was queued untilDelivered.
  */
-export async function sendQueuedInvalidations(env: Env, fetcher: typeof fetch = fetch): Promise<InvalidationRun> {
+export async function sendQueuedInvalidations(env: Env, fetcher: typeof fetch = fetch, clock: () => number = Date.now): Promise<InvalidationRun> {
     const run: InvalidationRun = { sent: 0, retrying: 0, dropped: 0 };
+    const startedAt = clock();
     const partners = getPartners(env).filter(partner => partner.callbackUrl);
     const now = Math.floor(Date.now() / 1000);
 
@@ -238,6 +243,8 @@ export async function sendQueuedInvalidations(env: Env, fetcher: typeof fetch = 
     ).bind(now - CALLBACK_SETTLE_SECONDS, CALLBACK_ROWS_PER_RUN).all<{ video_id: string, queued_at: number, until_delivered: number }>();
 
     for (let i = 0; i < results.length; i += CALLBACK_BATCH_SIZE) {
+        // Videos left unsent stay queued for the next run.
+        if (clock() - startedAt > CALLBACK_RUN_BUDGET_MS) break;
         const batch = results.slice(i, i + CALLBACK_BATCH_SIZE);
         const videoIds = batch.map(row => row.video_id);
         const delivered = await Promise.all(partners.map(partner => sendCallback(partner, videoIds, fetcher)));
